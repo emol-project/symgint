@@ -1,0 +1,3 @@
+shell-contract 1.46
+source LeanFS commit 1078201 (Apache-2.0)
+reference hexpr_shell commit ef0ceae (MIT)

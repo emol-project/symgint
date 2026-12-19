@@ -1,0 +1,27 @@
+# gint_basis INDEX v1
+# Format: <NAME> <KIND:all|mcp> <MCP_NAME|none> <SPHERICAL:0|1> <NELEM> <FILE>
+STO-3G all none 0 4 STO-3G.gbas
+Sapporo-DZP all none 1 54 Sapporo-DZP.gbas
+Sapporo-DZP-2012 all none 1 54 Sapporo-DZP-2012.gbas
+Sapporo-DZP-2012-diffuse all none 1 54 Sapporo-DZP-2012-diffuse.gbas
+Sapporo-DZP-diffuse all none 1 54 Sapporo-DZP-diffuse.gbas
+Sapporo-QZP all none 1 54 Sapporo-QZP.gbas
+Sapporo-QZP-2012 all none 1 54 Sapporo-QZP-2012.gbas
+Sapporo-QZP-2012-diffuse all none 1 54 Sapporo-QZP-2012-diffuse.gbas
+Sapporo-QZP-diffuse all none 1 54 Sapporo-QZP-diffuse.gbas
+Sapporo-TZP all none 1 54 Sapporo-TZP.gbas
+Sapporo-TZP-2012 all none 1 54 Sapporo-TZP-2012.gbas
+Sapporo-TZP-2012-diffuse all none 1 54 Sapporo-TZP-2012-diffuse.gbas
+Sapporo-TZP-diffuse all none 1 54 Sapporo-TZP-diffuse.gbas
+Sapporo-DKH3-DZP all none 1 36 Sapporo-DKH3-DZP.gbas
+Sapporo-DKH3-DZP-2012 all none 1 68 Sapporo-DKH3-DZP-2012.gbas
+Sapporo-DKH3-DZP-2012-diffuse all none 1 68 Sapporo-DKH3-DZP-2012-diffuse.gbas
+Sapporo-DKH3-DZP-diffuse all none 1 36 Sapporo-DKH3-DZP-diffuse.gbas
+Sapporo-DKH3-QZP all none 1 36 Sapporo-DKH3-QZP.gbas
+Sapporo-DKH3-QZP-2012 all none 1 68 Sapporo-DKH3-QZP-2012.gbas
+Sapporo-DKH3-QZP-2012-diffuse all none 1 68 Sapporo-DKH3-QZP-2012-diffuse.gbas
+Sapporo-DKH3-QZP-diffuse all none 1 36 Sapporo-DKH3-QZP-diffuse.gbas
+Sapporo-DKH3-TZP all none 1 36 Sapporo-DKH3-TZP.gbas
+Sapporo-DKH3-TZP-2012 all none 1 68 Sapporo-DKH3-TZP-2012.gbas
+Sapporo-DKH3-TZP-2012-diffuse all none 1 68 Sapporo-DKH3-TZP-2012-diffuse.gbas
+Sapporo-DKH3-TZP-diffuse all none 1 36 Sapporo-DKH3-TZP-diffuse.gbas

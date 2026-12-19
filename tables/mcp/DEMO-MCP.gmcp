@@ -1,0 +1,11 @@
+gintmcp 1
+name DEMO-MCP
+source synthetic unit-test fixture for libgint_c
+
+element C 6 4.0 2 1
+local 0 0.5000000 2.0000000
+local 1 0.2500000 1.2000000
+core 0 22.0000000 3
+  15.0000000 0.2500000
+  4.5000000 0.5500000
+  1.8000000 0.3000000

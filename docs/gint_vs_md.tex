@@ -1,0 +1,345 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\sloppy
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,citecolor=blue!60!black}
+
+\title{\textbf{Sasaki's GINT Method (1973) vs.\ the McMurchie--Davidson Method (1978)}\\
+\large Exact Algebraic Relationship, Complexity Comparison, and Practical Trade-Offs}
+\author{Companion Technical Note to \texttt{SymGINT} and \texttt{GintFormal}}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+\begin{abstract}
+F.~Sasaki's GINT differential-operator formulation (1973) and the McMurchie--Davidson (MD)
+algorithm (1978) both expand Cartesian Gaussian overlap distributions in center derivatives
+(Hermite Gaussians). This note proves
+explicitly that \textbf{Stage~1} (the 1D Gaussian-product expansion into center derivatives /
+Hermite Gaussians) is \emph{100\% algebraically identical} in both methods, derives the MD
+three-term Coulomb auxiliary recurrence $R_{t,u,v}^{(m)}$ directly from Sasaki's radial operator
+$D_s$, and presents a quantitative, balanced comparison of algorithmic complexity, memory
+footprint, contraction and J-engine support, linear/high-symmetry fast paths, and numerical
+dynamic range at high angular momentum.
+\end{abstract}
+
+% ============================================================================
+\section{Executive Verdict: Is McMurchie--Davidson Strictly Superior?}
+% ============================================================================
+
+The short answer is \textbf{no single method dominates in every regime}, although for
+\emph{general 3D, high-angular-momentum, large-scale SCF production codes}, the
+McMurchie--Davidson (MD) organization has decisive structural advantages:
+\begin{itemize}
+  \item \textbf{Where MD (1978) clearly wins:}
+        general 3D high-$L$ shell quartets ($L \ge 2$ with $s_x, s_y, s_z \neq 0$),
+        bra/ket decoupling without per-pair convolution, direct density-matrix contraction
+        (the \emph{J-engine}), and numerical dynamic range at extreme $L \ge 12$.
+  \item \textbf{Where Sasaki's GINT (1973) matches or outperforms MD:}
+        minimal auxiliary memory ($\mathcal{O}(N)$ 1D registers vs.\ $\mathcal{O}(N^3)$ 3D
+        pyramid---critical both on 1973 mainframes and in modern register-constrained kernels),
+        native parity/degree halving for linear and mirror-symmetric molecules ($s_\alpha = 0$),
+        arbitrary-order one-electron property derivatives (electric field, EFG, multipoles,
+        generalized MCP local terms), and extraordinary algebraic modularity (four decoupled 1D
+        stages that verify cleanly in Lean~4).
+\end{itemize}
+From a mathematical standpoint, \textbf{MD is not a different theory from Sasaki's GINT}: it uses
+the exact same Stage~1 expansion and replaces Sasaki's \emph{explicitly expanded} 1D Stage~2
+polynomials $H_\alpha(D_s)$ with a \emph{shared 3D recursive table} $R_{t,u,v}^{(m)}$ that caches
+common subexpressions across all Cartesian components of a shell quartet.
+
+% ============================================================================
+\section{Stage~1: Exact Algebraic Identity ($q_t^{(l_a, l_b)} \equiv E_t^{l_a, l_b}$)}
+% ============================================================================
+
+Consider two 1D primitive Gaussians centered at $X_a$ and $X_b$ with exponents $\delta_a, \delta_b > 0$,
+combined exponent $\gamma = \delta_a + \delta_b$, and product center
+\begin{equation}
+  X = \frac{\delta_a X_a + \delta_b X_b}{\gamma}.
+\end{equation}
+By the Gaussian product theorem, the 1D overlap charge distribution is proportional to
+\begin{equation}
+  (x - X_a)^{l_a} (x - X_b)^{l_b}\, e^{-\gamma (x - X)^2}.
+\end{equation}
+
+\subsection{Sasaki's GINT Representation (1973)}
+Sasaki expands this distribution in center derivatives $\partial^t / \partial X^t$ acting on the
+primitive $s$-type Gaussian:
+\begin{equation}
+  (x - X_a)^{l_a} (x - X_b)^{l_b}\, e^{-\gamma (x - X)^2}
+  = \sum_{t=0}^{l_a + l_b} q_t^{(l_a, l_b)} \frac{\partial^t}{\partial X^t} e^{-\gamma (x - X)^2}.
+\end{equation}
+Multiplying by $(x - X_a)$ produces the three-term GLAD recurrence (\texttt{FIAD}):
+\begin{equation}
+  \label{eq:cmp_glad}
+  q_t^{(l_a + 1,\, l_b)}
+  = (t + 1)\, q_{t+1}^{(l_a, l_b)}
+    + (X - X_a)\, q_t^{(l_a, l_b)}
+    + \frac{1}{2\gamma}\, q_{t-1}^{(l_a, l_b)},
+\end{equation}
+with $q_0^{(0,0)} = 1$ and $q_t^{(l_a, l_b)} = 0$ outside $0 \le t \le l_a + l_b$
+(and identically with $X - X_b$ when incrementing $l_b$).
+
+\subsection{McMurchie--Davidson Representation (1978)}
+McMurchie and Davidson define the \emph{Hermite Gaussian functions}
+\begin{equation}
+  \Lambda_t(x; X, \gamma) \equiv \frac{\partial^t}{\partial X^t} e^{-\gamma (x - X)^2}
+\end{equation}
+and expand the exact same overlap distribution as
+\begin{equation}
+  (x - X_a)^{l_a} (x - X_b)^{l_b}\, e^{-\gamma (x - X)^2}
+  = \sum_{t=0}^{l_a + l_b} E_t^{l_a, l_b}\, \Lambda_t(x; X, \gamma).
+\end{equation}
+The McMurchie--Davidson recurrence for $E_t^{l_a, l_b}$ is
+\begin{equation}
+  \label{eq:cmp_md_E}
+  E_t^{l_a + 1,\, l_b}
+  = (t + 1)\, E_{t+1}^{l_a, l_b}
+    + (X - X_a)\, E_t^{l_a, l_b}
+    + \frac{1}{2\gamma}\, E_{t-1}^{l_a, l_b},
+\end{equation}
+with $E_0^{0,0} = 1$ and $E_t^{l_a, l_b} = 0$ outside $0 \le t \le l_a + l_b$.
+
+\paragraph{Exact Equivalence.}
+Comparing Eqs.~\eqref{eq:cmp_glad} and~\eqref{eq:cmp_md_E} term by term with identical initial
+conditions shows that for every $l_a, l_b, t \ge 0$,
+\begin{equation}
+  q_t^{(l_a, l_b)} \equiv E_t^{l_a, l_b}.
+\end{equation}
+Every one-electron integral that depends only on Stage~1---overlap $S_{ab}$, kinetic energy
+$T_{ab}$, and multipole moments $M_{ab}^{(m_x, m_y, m_z)}$---is therefore \emph{identical} in
+Sasaki's GINT and in the McMurchie--Davidson algorithm.
+
+% ============================================================================
+\section{Stage~2: Where Sasaki GINT and MD Diverge}
+% ============================================================================
+
+After Stage~1, both methods face the exact same mathematical problem for a primitive quartet
+with relative displacement $\bm{s} = (s_x, s_y, s_z) = \bm{R}_{ab} - \bm{R}_{cd}$, reduced
+exponent $\mu = \gamma_{ab}\gamma_{cd} / (\gamma_{ab} + \gamma_{cd})$, and radial function
+$F_0(\mu s^2)$: evaluate
+\begin{equation}
+  \label{eq:cmp_stage2_goal}
+  I_{ab|cd}
+  = \mathcal{P}
+    \sum_{t,u,v} \sum_{\tau,\nu,\phi}
+    (-1)^{\tau + \nu + \phi}\,
+    E_t^{l_a l_b} E_u^{m_a m_b} E_v^{n_a n_b}\,
+    E_\tau^{l_c l_d} E_\nu^{m_c m_d} E_\phi^{n_c n_d}\,
+    \frac{\partial^{t+\tau}}{\partial s_x^{t+\tau}}
+    \frac{\partial^{u+\nu}}{\partial s_y^{u+\nu}}
+    \frac{\partial^{v+\phi}}{\partial s_z^{v+\phi}}
+    F_0(\mu s^2),
+\end{equation}
+where $\mathcal{P} = c_a c_b c_c c_d K_{ab} K_{cd}\, 2\pi^{5/2} / (\gamma_{ab}\gamma_{cd}\sqrt{\gamma_{ab}+\gamma_{cd}})$.
+The two methods evaluate the Cartesian derivatives of $F_0(\mu s^2)$ in two dual ways.
+
+\subsection{Sasaki's Route: Explicit 1D Expansion via $A_{n,p}$ and Polynomial Multiplication}
+Sasaki combines bra and ket along each axis first (\texttt{FIAB}):
+\begin{equation}
+  \bar{q}_{\alpha, n}
+  = \sum_{t + \tau = n} (-1)^\tau\, q_t^{(l_a, l_b)}\, q_\tau^{(l_c, l_d)},
+\end{equation}
+and then expands each 1D derivative explicitly in powers of the radial operator
+$D_s \equiv 2\,d/d(s^2)$ using the closed-form Sasaki coefficients $A_{n,p} = n! / [2^p p! (n - 2p)!]$:
+\begin{equation}
+  \label{eq:cmp_ginta}
+  \left(\frac{\partial}{\partial s_\alpha}\right)^n F_0(\mu s^2)
+  = \sum_{p=0}^{\lfloor n/2 \rfloor} A_{n,p}\, s_\alpha^{n - 2p}\, D_s^{n - p} F_0(\mu s^2).
+\end{equation}
+Collecting powers of $D_s$ per axis gives three 1D polynomials $H_x(D_s), H_y(D_s), H_z(D_s)$,
+which are multiplied into a single 1D polynomial
+\begin{equation}
+  H(D_s) = H_x(D_s)\, H_y(D_s)\, H_z(D_s) = \sum_{k=0}^{N} h_k\, D_s^k,
+\end{equation}
+and contracted once with the 1D Boys vector $W_k = (-2\mu)^k F_k(\mu s^2)$:
+\begin{equation}
+  I_{ab|cd} = \mathcal{P} \sum_{k=0}^{N} h_k\, W_k.
+\end{equation}
+
+\subsection{McMurchie--Davidson Route: Shared 3D Auxiliary Table $R_{T,U,V}^{(m)}$}
+McMurchie and Davidson instead define the 3D auxiliary integrals (with $T = t + \tau$,
+$U = u + \nu$, $V = v + \phi$):
+\begin{equation}
+  \label{eq:cmp_R_def}
+  R_{T, U, V}^{(m)}(\mu, \bm{s})
+  \equiv \frac{\partial^T}{\partial s_x^T}
+         \frac{\partial^U}{\partial s_y^U}
+         \frac{\partial^V}{\partial s_z^V}
+         \Bigl[D_s^m F_0(\mu s^2)\Bigr]
+  = \frac{\partial^T}{\partial s_x^T}
+    \frac{\partial^U}{\partial s_y^U}
+    \frac{\partial^V}{\partial s_z^V}
+    \Bigl[(-2\mu)^m F_m(\mu s^2)\Bigr],
+\end{equation}
+with base values $R_{0,0,0}^{(m)} = (-2\mu)^m F_m(\mu s^2)$ for $0 \le m \le N$.
+
+\paragraph{Exact Derivation of the MD Recurrence from Sasaki's Operator Algebra.}
+We derive the MD recurrence for $R_{T+1, U, V}^{(m)}$ directly from the two-term Leibniz rule
+already proved in \texttt{GintFormal.iteratedDeriv\_linear\_mul} and the radial chain rule
+$\partial/\partial s_x [f(s^2)] = s_x D_s f(s^2)$:
+\begin{align}
+  R_{T+1, U, V}^{(m)}
+  &= \frac{\partial^U}{\partial s_y^U} \frac{\partial^V}{\partial s_z^V}
+     \frac{\partial^T}{\partial s_x^T}
+     \left[\frac{\partial}{\partial s_x} D_s^m F_0(\mu s^2)\right] \nonumber\\
+  &= \frac{\partial^U}{\partial s_y^U} \frac{\partial^V}{\partial s_z^V}
+     \frac{\partial^T}{\partial s_x^T}
+     \Bigl[s_x \cdot D_s^{m+1} F_0(\mu s^2)\Bigr] \nonumber\\
+  &= \frac{\partial^U}{\partial s_y^U} \frac{\partial^V}{\partial s_z^V}
+     \left[s_x \frac{\partial^T}{\partial s_x^T} D_s^{m+1} F_0(\mu s^2)
+           + T\,\frac{\partial^{T-1}}{\partial s_x^{T-1}} D_s^{m+1} F_0(\mu s^2)\right] \nonumber\\
+  &= s_x\, R_{T, U, V}^{(m+1)} + T\, R_{T-1, U, V}^{(m+1)},
+\end{align}
+and symmetrically along $y$ and $z$:
+\begin{align}
+  R_{T, U+1, V}^{(m)} &= s_y\, R_{T, U, V}^{(m+1)} + U\, R_{T, U-1, V}^{(m+1)}, \\
+  R_{T, U, V+1}^{(m)} &= s_z\, R_{T, U, V}^{(m+1)} + V\, R_{T, U, V-1}^{(m+1)}.
+\end{align}
+Notice the deep structural relationship:
+\begin{quote}
+  \emph{Unrolling the MD recurrence $R_{T+1,0,0}^{(m)} = s_x R_{T,0,0}^{(m+1)} + T R_{T-1,0,0}^{(m+1)}$
+  down to $T = 0$ produces precisely Sasaki's $A_{T,p}$ expansion in Eq.~\eqref{eq:cmp_ginta}.}
+\end{quote}
+Indeed, substituting $R_{T,0,0}^{(m)} = \sum_p A_{T,p} s_x^{T-2p} R_{0,0,0}^{(m+T-p)}$ into the
+MD recurrence reproduces Sasaki's recurrence $A_{T+1,p} = A_{T,p} + (T - 2p + 2) A_{T,p-1}$ term
+for term.
+
+% ============================================================================
+\section{Quantitative Comparison Across Five Dimensions}
+% ============================================================================
+
+Let $L$ be the shell angular momentum of a symmetric quartet $(LL|LL)$, so the total angular
+momentum is $N = 4L$, the number of Cartesian components per shell is
+$n_c(L) = (L+1)(L+2)/2 = \mathcal{O}(L^2)$, and the number of Cartesian quartets per shell quartet
+is $n_c(L)^4 = \mathcal{O}(L^8)$.
+
+\begin{table}[ht]
+\centering\small
+\caption{Head-to-head comparison of Sasaki's GINT (1973) and McMurchie--Davidson (1978).}
+\label{tab:cmp_summary}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+Criterion & Sasaki GINT (1973 / \texttt{libgint\_c}) & McMurchie--Davidson (1978) \\
+\midrule
+\textbf{Stage 1 (1D $E$-table)} &
+GLAD recurrence (\texttt{FIAD}): $q_t^{(l_a, l_b)}$. &
+Identical recurrence: $E_t^{l_a, l_b} \equiv q_t^{(l_a, l_b)}$. \\
+\textbf{Stage 2 auxiliary data} &
+Three 1D polynomials $H_x, H_y, H_z$ (length $\le N_\alpha + 1$ each) + 1D Boys vector $W_0\dots W_N$. &
+3D pyramid $R_{T,U,V}^{(0)}$ of size $\binom{N+3}{3} = \mathcal{O}(N^3)$ (computed via $m = N \to 0$). \\
+\textbf{Auxiliary memory} &
+$\mathcal{O}(N)$ per single quartet (fits in CPU registers); shared 1D table $\mathcal{O}(L^5)$ per shell quartet. &
+$\mathcal{O}(N^3)$ per primitive quartet (e.g.\ 165 doubles for $(dd|dd)$, 969 for $(gg|gg)$). \\
+\textbf{Bra/ket decoupling} &
+Coupled per axis in \texttt{FIAB} ($\bar{q} = Q_{ab} \cdot Q_{cd}^-$) before GINTA. &
+Fully decoupled: $E_{tuv}^{ab}$ and $E_{\tau\nu\phi}^{cd}$ contract separately with $R_{t+\tau, u+\nu, v+\phi}^{(0)}$. \\
+\textbf{Sequential contraction / J-engine} &
+Not directly J-engine compatible without splitting $t+\tau$ (which recovers MD). &
+Native J-engine: transform $D_{cd} \to D_{\tau\nu\phi}$ once, contract directly with $R$, huge speedup for Coulomb $J$. \\
+\textbf{General 3D high-$L$ scaling} &
+$\mathcal{O}(L^{10})$ naive ($\mathcal{O}(L^9)$ with $(x,y)$ caching) per primitive quartet. &
+$\mathcal{O}(L^4)$ for $R$ + factored 1D contractions $\mathcal{O}(L^7)$–$\mathcal{O}(L^8)$ per primitive quartet. \\
+\textbf{Linear / planar ($s_\alpha = 0$)} &
+Native exact pruning: degree halves ($n = 2p$), odd parity skips entire 3D contraction at zero cost. &
+Also benefits ($R_{T,U,V}=0$ for odd $T,U$), reducing to the same $(2p-1)!!$ formula. \\
+\textbf{1e integrals \& derivatives} &
+Extremely simple: overlap/kinetic/multipoles use Stage~1 only; $V$, E-field, EFG, MCP use 1D shift + GINTA. &
+Same Stage~1 for $S, T, M$; $V$, E-field, EFG build 3D $R_{t,u,v}$ (extra work if only 1 component is needed). \\
+\textbf{Numerical dynamic range} &
+$A_{2p,p} = (2p-1)!!$ and $s_\alpha^{n-2p}$ grow fast for $L \ge 12$ (fully double-precision accurate for $L \le 8$). &
+Gradual scaling inside recurrence avoids large raw combinatorial prefactors at extreme $L \ge 12$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Concrete Operation and Storage Counts for $(LL|LL)$}
+Table~\ref{tab:cmp_numbers} illustrates the growth of auxiliary storage and component counts for
+symmetric shell quartets from $(ss|ss)$ through $(gg|gg)$.
+
+\begin{table}[ht]
+\centering\small
+\caption{Concrete dimensions for a symmetric primitive shell quartet $(LL|LL)$ ($N = 4L$).}
+\label{tab:cmp_numbers}
+\begin{tabular}{crrrrr}
+\toprule
+Quartet & $N$ & \shortstack[r]{Cart.\ quartets\\$n_c(L)^4$} & \shortstack[r]{MD $R_{T,U,V}^{(0)}$\\$\binom{N+3}{3}$} & \shortstack[r]{GINT 1D $H_\alpha$\\length $N+1$} & \shortstack[r]{$A_{N, N/2}$\\$(N-1)!!$} \\
+\midrule
+$(ss|ss)$ &  0 &       1 &     1 &  1 & 1 \\
+$(pp|pp)$ &  4 &      81 &    35 &  5 & 3 \\
+$(dd|dd)$ &  8 &   1,296 &   165 &  9 & 105 \\
+$(ff|ff)$ & 12 &  10,000 &   455 & 13 & 10,395 \\
+$(gg|gg)$ & 16 &  50,625 &   969 & 17 & 2,027,025 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Why MD pulls ahead on general 3D $(dd|dd)$--$(gg|gg)$ shell quartets.}
+In a general 3D $(gg|gg)$ shell quartet (50,625 Cartesian quartets), the MD pyramid contains only
+969 distinct $R_{T,U,V}^{(0)}$ numbers. Once those 969 numbers are formed (at a cost of $\sim 4{,}000$
+FLOPs), contracting the ket Hermite indices $(\tau,\nu,\phi)$ can be performed \emph{once} for all
+bra components $(t,u,v)$, and even factored along $z$, then $y$, then $x$. In pure Sasaki GINT,
+even when the 1D $H_\alpha$ tables are shared across all Cartesian components (as in
+\texttt{libgint\_c}'s \texttt{gint\_2e.c}, which performs only $3 \times 5^4 = 1{,}875$ 1D GINTA
+transforms instead of $50{,}625$), the final step still multiplies $H_x H_y$ and contracts with
+$H_z \cdot W$ for each Cartesian quartet. For $L \le 1$ ($(ss|ss)$--$(pp|pp)$), the difference is
+negligible; for general 3D $L \ge 3$ ($(ff|ff)$, $(gg|gg)$), MD's factored contraction and
+J-engine clearly win in FLOPs.
+
+\paragraph{Why Sasaki GINT remains competitive and elegant for \texttt{libgint\_c}.}
+\begin{enumerate}
+  \item \textbf{Linear molecules ($C_{\infty v}, D_{\infty h}$):}
+        With $s_x = s_y = 0$, every axis polynomial $H_x, H_y$ drops to half degree (at most
+        $2L + 1$ terms instead of $4L + 1$) and vanishes identically for half of all parity
+        combinations. Combined with \texttt{libgint\_c}'s 1-component $C_{\infty v}$ Schur
+        reduction (\texttt{[SE 17.7]}), the total work drops dramatically.
+  \item \textbf{High-symmetry point groups:}
+        With LeanFS $G \times W$ orbit skeletons (\texttt{[SE 17.1]}), only $1/68$ of quartets
+        are evaluated for $T_d$ ($\mathrm{CH}_4$) and $1/249$ for $O_h$ ($\mathrm{H}_8$).
+  \item \textbf{One-electron integrals and generalized MCP:}
+        For nuclear attraction, electric fields, EFG tensors, and arbitrary-$n$ MCP local
+        potentials, only a single shell pair $(ab)$ is present (no ket convolution), $N \le 2L + 2$,
+        and Sasaki's 1D GINTA pipeline is both fast and minimal in code size.
+  \item \textbf{Formal verifiability:}
+        Every single step of Sasaki's GINT decomposes into pure 1D theorems verified in Lean~4
+        (\texttt{GintFormal}, 67 theorems, 0~\texttt{sorry}) with zero 3D-index bookkeeping.
+\end{enumerate}
+
+% ============================================================================
+\section{Context in Modern Quantum Chemistry Integral Algorithms}
+% ============================================================================
+
+To place both methods in the broader landscape of Gaussian integral engines:
+\begin{table}[ht]
+\centering\small
+\caption{Position of Sasaki GINT and MD among major Gaussian ERI algorithms.}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+Algorithm & Year & Primary Strength \\
+\midrule
+\textbf{Sasaki GINT} & 1973 & Center-derivative / Hermite-operator formulation (`GLAD` $\equiv E_t^{ij}$); ultra-low memory 1D GINTA; natural $s_\alpha = 0$ pruning; clean 1e/MCP/property engine. \\
+\textbf{Dupuis--Rys--King (Rys)} & 1976 & Exact Gaussian quadrature on $N_{\mathrm{roots}} = \lfloor N/2 \rfloor + 1$ roots; best asymptotic scaling for very high $L$ ($f, g, h, i$); used in \texttt{libcint} for high-$L$ ERIs. \\
+\textbf{McMurchie--Davidson (MD)} & 1978 & Same Stage~1 as GINT + shared 3D $R_{T,U,V}^{(m)}$ pyramid; bra/ket decoupling and J-engine; strong for general 3D SCF Coulomb builds and moderate-to-high $L$. \\
+\textbf{Obara--Saika / HGP} & 1986/88 & Vertical recurrence (VRR) + horizontal transfer (HRR) hoisted outside primitive contraction loops; fastest for heavily contracted low-to-medium $L$ ($s, p, d, f$) ERIs. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Practical takeaway.}
+Mathematically, Sasaki's GINT (1973) and McMurchie--Davidson (1978) share the same Stage~1
+differential-operator expansion, while differing in Stage~2: MD organizes the Coulomb contraction
+around the shared 3D recursive table $R_{T,U,V}^{(m)}$ (unlocking bra/ket separation and the
+J-engine for general 3D high-$L$ ERIs), whereas Sasaki's 1D GINTA polynomial organization
+remains extraordinarily clean, memory-lean, exact for arbitrary $L$, naturally tailored to
+linear/symmetric molecules and one-electron/MCP integrals, and ideally suited to a compact,
+formally verified C11 library such as \texttt{libgint\_c}.
+
+\end{document}

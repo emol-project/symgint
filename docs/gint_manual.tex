@@ -1,0 +1,313 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\sloppy
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{gray!8},
+  frame=single,
+  rulecolor=\color{gray!35},
+  breaklines=true,
+  columns=fullflexible
+}
+
+\title{\textbf{Library Specification and User Manual: \texttt{SymGINT} (\texttt{libsymgint})}\\
+\large Formally Verified Molecular Integrals for Linear and High-Symmetry Molecules}
+\author{Hiroaki Honda\thanks{Corresponding author: \href{mailto:honda.hiroaki.971@kyudai.jp}{honda.hiroaki.971@kyudai.jp} (ORCID: 0009-0004-7674-5540)}
+  \and Takeshi Noro\thanks{ORCID: 0009-0005-5486-0350}}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+% ============================================================================
+\section{Overview and Evolution from Original GINT}
+% ============================================================================
+
+\texttt{SymGINT} (\texttt{libsymgint.so} / \texttt{libsymgint.a}) is a standalone, pure-C11 molecular integral library faithfully implementing
+F.~Sasaki's 1973 GINT formulation (\texttt{gint\_formulation.pdf}; machine-verified in Lean~4 under
+\texttt{formal/}) while removing every storage and architectural constraint of the original
+FACOM~230-60 Fortran implementation:
+
+\begin{table}[ht]
+\centering\small
+\caption{Comparison between legacy Fortran \texttt{GINT} (1973) and \texttt{SymGINT}.}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+Feature & Legacy \texttt{GINT} (1973) & \texttt{SymGINT} (\texttt{libsymgint}) \\
+\midrule
+Max contraction length $p_{\max}$ & 12 & Unlimited (dynamic) \\
+Max orbitals / centers & 100 / 100 & Unlimited (dynamic) \\
+Max angular momentum & $N_{ij}+N_{kl} \le 16$ & Arbitrary $L$ (dynamic tables) \\
+One-electron $\delta_2\to\infty$ & Finite proxy $G_2 = 2\times 10^{40}$ & Exact analytic limits \\
+Global state & \texttt{COMMON/DAREA,INTV,...} & Thread-safe immutable \texttt{GintContext} \\
+Basis/MCP input & Manual card input (\texttt{GETAO}) & \texttt{.gbas}/\texttt{.gmcp} DB + BSE/Sapporo tools + explicit API \\
+Model Core Potential & $n=0,1$ only (\texttt{FVALUM}) & Arbitrary $n \ge 0$ + spherical core projector \\
+Spatial symmetry & None & $C_{\infty v}, D_{\infty h}$ + 35 finite point groups (LeanFS) \\
+Formal proof & None & 78 Lean~4 + Mathlib theorems (0 \texttt{sorry}) \\
+Language bindings & Fortran only & C11, F77 (\texttt{\_}), F90/99, Python, Ruby, Julia \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{Directory Layout and Build System}
+% ============================================================================
+
+\begin{lstlisting}
+SymGINT/
+  LICENSE, NOTICE, CITATION.cff, README.md, Makefile
+  include/
+    gint.h                 # Core Sasaki 1e/2e/Boys/C2S API
+    gint_mcp.h             # Generalized Model Core Potential API
+    gint_basis.h           # Standalone .gbas/.gmcp DB & GintSystem builder
+    gint_sym.h             # Linear & 35-point-group Schur-reduced integral API
+    gint_ffi.h             # Flat opaque-handle C ABI for all FFI bindings
+    gint_mol.h             # EMOL / libcint-compatible adapter
+  src/
+    gint_{tables,boys,poly,basis,pair,1e,2e,jengine,c2s}.c  # Sasaki core + 1D J-engine
+    gint_mcp.c, gint_mcp_table.c                    # MCP engine + synthetic DEMO-MCP stub
+    gint_basis_db.c                                 # Pure-C11 .gbas/.gmcp loader & builder
+    gint_sym_{linalg,group,orb,int,jk}.c            # LeanFS SHELL_ENGINE symmetry layer
+    gint_ffi.c, gint_f77.c, gint_mol.c              # FFI facade, F77 wrappers, EMOL adapter
+  bindings/
+    fortran/gint_mod.f90   # Fortran 90/95/99/2003 ISO_C_BINDING module
+    python/gint.py         # Python ctypes + NumPy binding
+    ruby/gint.rb           # Ruby stdlib Fiddle binding
+    julia/Gint.jl          # Julia stdlib ccall module
+  formal/
+    GintFormal.lean, GintFormal/*.lean              # Lean 4 + Mathlib formal proofs (78 thms)
+  tables/
+    *.gsym, CONTRACT, LICENSE_LeanFS, LICENSE_hexpr # 35 LeanFS point-group tables
+    basis/STO-3G.gbas, INDEX, LICENSE_BASIS_DATA.md # Public basis sets (+ BSE Sapporo)
+    mcp/DEMO-MCP.gmcp                               # Synthetic unit-test MCP entry
+  tools/
+    bse2gbas.py            # Basis Set Exchange JSON (CC0) -> .gbas converter
+    fetch_bse_sapporo.py   # Fetch official Sapporo-*-2012 sets from BSE API
+    lf2gintsym.py          # LeanFS JSON -> .gsym converter
+    gms_{basis2gbas,mcp2c}.py  # Optional data-free converters for local GAMESS-US users
+  tests/
+    test_gint_c.c, test_sym.c, test_basis_db.c, test_jengine.c,
+    test_f77.f, test_f90.f90, test_python.py, test_ruby.rb, test_julia.jl
+  docs/
+    symgint_technical_note.pdf, gint_formulation{,_ja}.pdf,
+    gint_vs_md{,_ja}.pdf, gint_manual{,_ja}.pdf
+\end{lstlisting}
+
+\subsection{Build and Test Commands}
+\begin{lstlisting}[language=bash]
+# Default build: pure C11 (self-contained Jacobi eigensolver, links only -lm)
+make
+
+# Optional LAPACK/BLAS backend (uses dsyev_ / dgesv_ in gint_sym_linalg.c)
+make clean && make USE_LAPACK=1
+
+# Run full verification suite (C11 core, symmetry, basis/MCP DB, F77/F90/Python/Ruby/Julia)
+make test
+make test-ffi
+
+# Download official Sapporo-(DKH3)-nZP-2012 basis sets from Basis Set Exchange (CC0 1.0)
+make fetch-sapporo
+# or fetch every Sapporo-* set on BSE:
+python3 tools/fetch_bse_sapporo.py --all-sapporo
+\end{lstlisting}
+
+% ============================================================================
+\section{File-Table Database Specification}
+% ============================================================================
+
+\subsection{Basis-Set Tables (\texttt{tables/basis/*.gbas})}
+The public repository ships \texttt{STO-3G.gbas} (H, C, N, O from Hehre--Stewart--Pople 1969 /
+Basis Set Exchange, CC0~1.0) and provides zero-dependency tools to import any basis set from the
+MolSSI Basis Set Exchange (\url{https://www.basissetexchange.org/}):
+\begin{itemize}
+  \item \textbf{Sapporo basis sets:} Run \texttt{python3 tools/fetch\_bse\_sapporo.py} to download
+    the official \texttt{Sapporo-(DKH3)-nZP-2012} series (T.~Noro, M.~Sekiya, T.~Koga et al.)
+    directly from BSE (CC0~1.0) and register them in \texttt{tables/basis/INDEX}.
+  \item \textbf{Any BSE JSON (schema v0.1):} Run
+    \texttt{python3 tools/bse2gbas.py input.json tables/basis/Name.gbas --index tables/basis/INDEX}.
+  \item \textbf{Optional local GAMESS-US import:} No GAMESS-US data is distributed in this
+    repository. Users with a local GAMESS-US license may optionally convert their local files using
+    \texttt{tools/gms\_basis2gbas.py} and \texttt{tools/gms\_mcp2c.py}.
+\end{itemize}
+
+\paragraph{File format (\texttt{gintbas 1}):}
+\begin{lstlisting}
+gintbas 1
+name MY-CUSTOM-BASIS
+kind all          # "all" or "mcp"
+mcp none          # "none" or matching .gmcp name
+spherical 1       # 1 = spherical recommended, 0 = Cartesian
+source Basis Set Exchange JSON (CC0 1.0)
+
+element H 1 2     # <SYM> <Z> <n_shells>
+shell 0 3         # <l> <nprim>
+  13.01000000 0.019685
+   1.96200000 0.137977
+   0.44460000 0.478148
+shell 0 1
+   0.12200000 1.000000
+\end{lstlisting}
+
+\subsection{MCP Tables (\texttt{tables/mcp/*.gmcp})}
+Each \texttt{.gmcp} file stores per-element effective core charges $Z_{\mathrm{eff}}$, local
+Gaussian-screened terms $r_C^{n_k-1}e^{-\alpha_k r_C^2}$, and contracted spherical core orbitals
+$B_c\sum_m|\psi_{c,m}\rangle\langle\psi_{c,m}|$. The public repository includes only the synthetic
+unit-test file \texttt{tables/mcp/DEMO-MCP.gmcp} (and matching stub in \texttt{src/gint\_mcp\_table.c}).
+User-defined \texttt{.gmcp} files can be loaded dynamically via \texttt{gint\_basis\_db\_load\_gmcp()}
+or \texttt{gint\_ffi\_load\_gmcp()}, or supplied in memory via \texttt{GintMcpAtomDef}:
+\begin{lstlisting}
+gintmcp 1
+name DEMO-MCP
+source synthetic unit-test entry
+
+element C 6 4.0 2 1       # <SYM> <Z> <Z_eff> <n_local> <n_core>
+local 0 0.500000 2.000000 # <n_power> <A_k> <alpha_k>
+local 1 0.250000 1.200000
+core 0 22.000000 3        # <l_c> <B_c> <nprim>
+  15.000000 0.250000
+   4.500000 0.550000
+   1.800000 0.300000
+\end{lstlisting}
+
+\subsection{Point-Group Tables (\texttt{tables/*.gsym})}
+Converted from LeanFS (\texttt{shell-contract 1.46}, Apache-2.0; reference \texttt{hexpr\_shell},
+MIT) by \texttt{tools/lf2gintsym.py}. Each file stores the group operations ($3\times 3$ matrices),
+real irrep matrices $\tau_\gamma(s)$, and real orthonormal Clebsch--Gordan tensors
+$B^{(\gamma_a\gamma_b\to\kappa)}$ with exchange signs $s(\gamma_a,\gamma_b,\kappa)$. Linear groups
+\texttt{Cinfv} and \texttt{Dinfh} are evaluated in closed form in C without external tables.
+
+% ============================================================================
+\section{C11 API Summary}
+% ============================================================================
+
+\begin{table}[ht]
+\centering\small
+\caption{Principal C11 public APIs in \texttt{SymGINT}.}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{5.8cm} X}
+\toprule
+Header & Entry Points & Purpose \\
+\midrule
+\texttt{gint.h} & \texttt{gint\_ctx\_create}, \texttt{gint\_pair\_create}, \texttt{gint\_1e\_*}, \texttt{gint\_2e\_*}, \texttt{gint\_ang\_transform\_*} & Core Sasaki 1e/2e integrals (bare Cartesian \& spherical) \\
+\texttt{gint\_mcp.h} & \texttt{gint\_mcp\_1e\_total}, \texttt{gint\_mcp\_find}, \texttt{gint\_mcp\_find\_symbol} & Generalized MCP integrals and registry lookup \\
+\texttt{gint\_basis.h} & \texttt{gint\_basis\_db\_open}, \texttt{gint\_system\_create}, \texttt{gint\_system\_create\_mixed}, \texttt{gint\_basis\_db\_load\_gbas} & File-table DB, one-line named setup, mixed \& explicit atom specs \\
+\texttt{gint\_sym.h} & \texttt{gint\_sym\_group\_linear/load}, \texttt{gint\_sym\_space\_create}, \texttt{gint\_sym\_1e\_reduce}, \texttt{gint\_sym\_2e\_build}, \texttt{gint\_sym\_build\_jk} & Linear/35-PG symmetry spaces, Schur $h(a,d)$ \& $X^\kappa$, skeleton $J,K$, MO transform \\
+\texttt{gint\_ffi.h} & \texttt{gint\_ffi\_open}, \texttt{gint\_ffi\_sys\_create}, \texttt{gint\_ffi\_builder\_*}, \texttt{gint\_ffi\_1e\_*}, \texttt{gint\_ffi\_jk}, \texttt{gint\_ffi\_sym\_*} & Struct-free opaque-handle C ABI shared by F90, Python, Ruby, Julia, and F77 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{Multi-Language Linking and FFI Examples}
+% ============================================================================
+
+All language bindings expose both \textbf{one-line named basis setup} (e.g.\ \texttt{"STO-3G"} or
+\texttt{"Sapporo-TZP-2012"} once fetched) and \textbf{explicit/mixed per-atom input} via the
+builder API.
+
+\subsection{C11}
+\begin{lstlisting}[language=C]
+#include "gint_ffi.h"
+GintFFI *h = gint_ffi_open("tables", 6);
+const char *syms[3] = {"O", "H", "H"};
+double xyz[9] = {0,0,0,  0,1.4304,1.1072,  0,-1.4304,1.1072};
+GintFFISys *sys = gint_ffi_sys_create_sym(h, 3, syms, xyz, "STO-3G");
+int n = gint_ffi_sys_nao(sys, 1);
+double *H = calloc((size_t)n*n, sizeof(double));
+gint_ffi_1e_hcore(h, sys, 1, H);
+GintFFISym *sym = gint_ffi_sym_create(h, sys, "C2v");
+/* Compile: gcc -std=c11 -O3 -Iinclude prog.c libsymgint.a -lm */
+\end{lstlisting}
+
+\subsection{Fortran 77 (Trailing Underscore \texttt{\_})}
+\begin{lstlisting}[language=Fortran]
+      CALL GINT_OPEN('tables', 5, IH, IERR)
+      CALL GINT_SYS_CREATE(IH, 3, IZ, XYZ, 'STO-3G', ISYS, IERR)
+      CALL GINT_1E_HCORE(IH, ISYS, 1, H, IERR)
+      CALL GINT_JK(IH, ISYS, 1, D, FJ, FK, IERR)
+      CALL GINT_SYM_CREATE(IH, ISYS, 'C2v', ISYM, IERR)
+      CALL GINT_SYM_1E(IH, ISYM, 1, SRED, HRED, RESH, IERR)
+C     Compile: gfortran -O2 myprog.f libsymgint.a -lm
+\end{lstlisting}
+
+\subsection{Fortran 90/95/99/2003 (\texttt{ISO\_C\_BINDING})}
+\begin{lstlisting}[language=Fortran]
+use gint_c
+type(gint_handle) :: h
+type(gint_system) :: sys
+h   = gint_open("tables", 5)
+sys = gint_sys_create(h, [8, 1, 1], xyz, "STO-3G")
+call gint_1e_hcore(h, sys, Hc)
+call gint_jk(h, sys, D, J, K)
+! Compile: gfortran -O2 bindings/fortran/gint_mod.f90 myprog.f90 libsymgint.a -lm
+\end{lstlisting}
+
+\subsection{Python (\texttt{ctypes} + NumPy), Ruby (\texttt{Fiddle}), and Julia (\texttt{ccall})}
+\begin{lstlisting}[language=Python]
+# Python (bindings/python/gint.py)
+from gint import Gint
+with Gint(tables_dir="tables") as g:
+    sys = g.system(["O", "H", "H"],
+                   [[0,0,0], [0,1.4304,1.1072], [0,-1.4304,1.1072]], "STO-3G")
+    S, H = sys.ovl(), sys.hcore()
+    J, K = sys.jk(D)
+    sym  = sys.symmetry("C2v")
+\end{lstlisting}
+\begin{lstlisting}[language=Ruby]
+# Ruby (bindings/ruby/gint.rb)
+require_relative "bindings/ruby/gint"
+Gint.open(tables_dir: "tables") do |g|
+  sys = g.system(["O","H","H"], [[0,0,0],[0,1.4304,1.1072],[0,-1.4304,1.1072]], "STO-3G")
+  s, h = sys.ovl, sys.hcore
+end
+\end{lstlisting}
+\begin{lstlisting}
+# Julia (bindings/julia/Gint.jl)
+include("bindings/julia/Gint.jl"); using .Gint
+g   = Gint.Session("tables")
+xyz = [0.0 0.0 0.0; 0.0 1.4304 -1.4304; 0.0 1.1072 1.1072]  # 3 x natm
+sys = Gint.system(g, ["O", "H", "H"], xyz, "STO-3G")
+S, H = Gint.ovl(sys), Gint.hcore(sys)
+\end{lstlisting}
+
+% ============================================================================
+\section{Verification and Licensing Summary}
+% ============================================================================
+
+All public tests pass with zero compiler warnings (\texttt{-std=c11 -Wall -Wextra -Wpedantic}):
+\begin{table}[ht]
+\centering\small
+\caption{Summary of public self-verification checks.}
+\begin{tabularx}{\textwidth}{p{5.6cm} X c}
+\toprule
+Verification Suite & Reference / Invariant & Max Error \\
+\midrule
+Lean~4 proof suite (\texttt{formal/}) & 78 theorems, 0 \texttt{sorry}, standard axioms only & Verified \\
+Boys $F_0\dots F_{24}$, $T\in[0,2000]$ & Exact series / recurrence & $2.2\times 10^{-15}$ \\
+Spherical $SO(3)$ invariance ($L=0\dots 6$) & 1e $(S,T,V)$ and 2e $(df|ph)$ & $7.1\times 10^{-15}$ \\
+Poisson EFG \& MCP $n=0,1,2,3$ & $\nabla^2 V = -4\pi\rho_{ab}$ \& $-\partial_\alpha$ & $1.2\times 10^{-11}$ \\
+Linear $C_{\infty v}, D_{\infty h}$ \& cubic $T_d, O_h$ & 104 LeanFS symmetry checks & $6.8\times 10^{-15}$ \\
+H$_2$O/\texttt{STO-3G} \& explicit H$_2$ RHF & Szabo--Ostlund textbook benchmarks & $< 10^{-10}$\,Ha \\
+C11, F77, F90, Python, Ruby, Julia FFI & Cross-language H$_2$O + $C_{2v}$ + explicit H$_2$ & All PASS \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Licensing.}
+Code, bindings, tools, tests, and Lean~4 proofs: \textbf{Apache-2.0}. Point-group tables
+(\texttt{tables/*.gsym}): \textbf{Apache-2.0} (from LeanFS, DOI \texttt{10.5281/zenodo.24706827};
+\texttt{hexpr\_shell} reference MIT). Optional basis files (\texttt{tables/basis/*.gbas}):
+\textbf{CC0~1.0} / Basis Set Exchange terms (separable; not required to use \texttt{SymGINT}).
+Documentation (\texttt{docs/}): \textbf{CC BY 4.0}.
+
+\end{document}

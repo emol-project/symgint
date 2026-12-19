@@ -1,0 +1,23 @@
+gintsym 1
+contract shell-contract 1.46
+source Ci.json leanfs-table/1 (LeanFS 1078201, Apache-2.0)
+name Ci
+nops 2
+1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0
+-1.0 0.0 0.0 0.0 -1.0 0.0 0.0 0.0 -1.0
+nirr 2
+irrep Ag 1 1
+1.0
+1.0
+irrep Au 1 -1
+1.0
+-1.0
+ncoup 4
+0 0 0 1
+1.0
+0 1 1 0
+1.0
+1 0 1 0
+1.0
+1 1 0 1
+1.0

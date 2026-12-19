@@ -1,0 +1,59 @@
+cff-version: 1.2.0
+message: "If you use SymGINT, its Lean 4 formalization, or the accompanying Technical Note, please cite this work."
+title: "SymGINT: Formally Verified Molecular Integrals for Linear and High-Symmetry Molecules"
+type: software
+version: "1.0.0"
+date-released: "2026-12-20"
+license: Apache-2.0
+repository-code: "https://github.com/emol-project/symgint"
+url: "https://github.com/emol-project/symgint"
+authors:
+  - family-names: "Honda"
+    given-names: "Hiroaki"
+    affiliation: "Independent Researcher, Kashiwa, Chiba, Japan"
+    orcid: "https://orcid.org/0009-0004-7674-5540"
+  - family-names: "Noro"
+    given-names: "Takeshi"
+    affiliation: "Independent Researcher, Sapporo, Hokkaido, Japan"
+    orcid: "https://orcid.org/0009-0005-5486-0350"
+keywords:
+  - quantum chemistry
+  - molecular integrals
+  - Gaussian-type orbitals
+  - Sasaki GINT method
+  - point-group symmetry
+  - linear molecules
+  - formal verification
+  - Lean 4
+  - Model Core Potential
+references:
+  - type: article
+    title: "Computation of Molecular Integrals over Gaussian-Type Functions (Program GINT)"
+    authors:
+      - family-names: "Sasaki"
+        given-names: "Fukashi"
+    journal: "Technical Report, Department of Chemistry, Faculty of Science, Hokkaido University"
+    year: 1973
+  - type: article
+    title: "One- and two-electron integrals over Cartesian Gaussian functions"
+    authors:
+      - family-names: "McMurchie"
+        given-names: "Larry E."
+      - family-names: "Davidson"
+        given-names: "Ernest R."
+    journal: "Journal of Computational Physics"
+    volume: 26
+    start: 218
+    end: 231
+    year: 1978
+    doi: "10.1016/0021-9991(78)90092-X"
+  - type: software
+    title: "LeanFS: convention-independent Racah–Wigner algebra with time reversal for atomic and molecular CSFs, in Lean 4"
+    authors:
+      - family-names: "Honda"
+        given-names: "Hiroaki"
+      - family-names: "Noro"
+        given-names: "Takeshi"
+    doi: "10.5281/zenodo.24706827"
+    repository-code: "https://github.com/emol-project/leanfs"
+    year: 2026

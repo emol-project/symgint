@@ -1,0 +1,1281 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\sloppy
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,citecolor=blue!60!black}
+
+\newcommand{\leanbadge}[1]{\textup{\footnotesize\textcolor{teal!75!black}{\texttt{[Lean: #1]}}}}
+
+\title{\textbf{Mathematical Formulation of \texttt{libgint\_c}}\\
+\large Sasaki's Differential-Operator GINT Method, Generalized Model Core Potentials,\\
+High-Symmetry Schur-Reduced Integrals, and Lean~4 Kernel Verification}
+\author{Based on the original GINT formulation by F.~Sasaki (1973)\\
+Extended and formally verified in Lean~4 (\texttt{GintFormal})\\
+Modernized for \texttt{libgint\_c} (C11)}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+\begin{abstract}
+This document presents the complete mathematical formulation implemented in \texttt{libgint\_c},
+a standalone pure-C11 molecular integral library built upon F.~Sasaki's 1973 GINT
+differential-operator formulation.
+Every derivation in Sections~2, 3, 4, and~6 is written step by step without skipping algebraic
+manipulations and has been formally verified with zero \texttt{sorry} in Lean~4 (\texttt{v4.36.0}
++ Mathlib, 67 theorems in \texttt{gint\_lean/GintFormal/}, audited to depend solely on the three
+standard axioms \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}). Each
+result is annotated with its corresponding verified Lean theorem tag
+\leanbadge{GintFormal.<name>}. The symmetry layer (Section~7) follows LeanFS
+\texttt{SHELL\_ENGINE} verbatim.
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+% ============================================================================
+
+In molecular electronic structure theory with a basis of $M$ Gaussian-type orbitals (GTOs),
+one requires $\mathcal{O}(M^2)$ one-electron integrals (overlap, kinetic energy, nuclear
+attraction, multipole moments, potential derivatives, and effective/model core potentials)
+and $\mathcal{O}(M^4)$ two-electron repulsion integrals (ERIs):
+\begin{equation}
+  [ab|cd] = \iint \psi_a(\bm{r}_1)\psi_b(\bm{r}_1)\frac{1}{r_{12}}
+                  \psi_c(\bm{r}_2)\psi_d(\bm{r}_2)\,d\bm{r}_1\,d\bm{r}_2,
+  \qquad r_{12} = |\bm{r}_1 - \bm{r}_2|.
+\end{equation}
+
+Sasaki's GINT method (1973) evaluates these integrals by expressing every Cartesian polynomial
+prefactor in the overlap charge distribution as a polynomial in differential operators acting on
+the Gaussian center, transforming the resulting Cartesian derivatives into radial derivatives
+$D_s^k$ via the universal combinatorial coefficients $A_{n,p}$, and contracting with the Boys
+function $F_k(\mu s^2)$.
+
+The modern C11 library \texttt{libgint\_c} preserves Sasaki's algebraic kernels verbatim while
+removing all legacy FACOM~230-60 fixed-size limits and numerical hacks (such as the finite
+$\delta_2 = 2\times 10^{40}$ proxy for one-electron integrals), and adds:
+\begin{enumerate}
+  \item Arbitrary angular momentum $L$ with dynamic factorials, $A_{n,p}$, Boys tables, and
+        analytical Cartesian-to-spherical solid harmonics;
+  \item Generalized Model Core Potentials (MCP) with arbitrary radial powers $n_k \ge 0$ and
+        contaminant-free spherical-harmonic core projectors;
+  \item A spatial-symmetry layer producing Schur-reduced integrals $h(a,d)$ and
+        $X^\kappa(ab;cd)$, orbit skeletons, and symmetrized $J, K$ matrices for linear groups
+        ($C_{\infty v}, D_{\infty h}$) and 35 real finite point groups (up to $T_d, O, O_h$).
+\end{enumerate}
+
+% ============================================================================
+\section{Gaussian Product Theorem and Basis Normalization}
+% ============================================================================
+
+\subsection{Contracted Cartesian GTOs}
+A contracted Cartesian GTO shell of angular momentum $l = l_a + m_a + n_a$ centered at
+$\bm{R}_a = (X_a, Y_a, Z_a)$ is written in the \emph{bare-monomial} convention as
+\begin{equation}
+  \psi_a(\bm{r}) = (x - X_a)^{l_a}(y - Y_a)^{m_a}(z - Z_a)^{n_a}
+                   \sum_{p=1}^{p_{\max}} c_{ap}\, e^{-\delta_{ap}|\bm{r} - \bm{R}_a|^2}.
+\end{equation}
+In standard quantum-chemistry basis tables (GAMESS-US, Basis Set Exchange), contraction
+coefficients $d_{ap}$ are specified relative to unit-normalized Cartesian primitives. The radial
+normalization factor for a primitive of angular momentum $l$ and exponent $\alpha$ is
+\begin{equation}
+  N_{\mathrm{rad}}(l, \alpha) = \sqrt{\frac{2\,(2\alpha)^{l + 3/2}}{\Gamma(l + 3/2)}},
+\end{equation}
+and the unit-normalized Cartesian primitive $(x-X)^{n_x}(y-Y)^{n_y}(z-Z)^{n_z}e^{-\alpha r^2}$ has
+normalization
+\begin{equation}
+  N_{\mathrm{cart}}(n_x,n_y,n_z;\alpha)
+  = \left(\frac{2\alpha}{\pi}\right)^{3/4}
+    \frac{(4\alpha)^{(n_x+n_y+n_z)/2}}{\sqrt{(2n_x-1)!!\,(2n_y-1)!!\,(2n_z-1)!!}}.
+\end{equation}
+When constructing shells from raw GAMESS coefficients $d_{ap}$, \texttt{libgint\_c} computes
+$c_{ap} = d_{ap} N_{\mathrm{rad}}(l, \alpha_{ap})$ and renormalizes the contracted radial function
+so that
+\begin{equation}
+  \int_0^\infty R_a(r)^2 r^2\, dr = 1,
+  \qquad
+  \int Y_{lm}(\hat{\bm{r}})^2\, d\Omega = 1,
+\end{equation}
+yielding strictly unit-normalized spherical GTOs for every $l \ge 0$. (In contrast, the legacy
+Fortran \texttt{FNFB} routine absorbed a global factor $(4\pi^{5/2})^{1/4} \approx 3.7655850551068593$
+into every orbital and compensated for it in \texttt{FINTE}; \texttt{libgint\_c} uses standard
+unit normalization throughout.)
+
+\subsection{Overlap Charge Distribution and Gaussian Product Theorem}
+Consider two primitive Gaussians centered at $\bm{R}_a$ and $\bm{R}_b$ with exponents $\delta_a, \delta_b$
+satisfying $\gamma_{ab} \equiv \delta_a + \delta_b \neq 0$:
+\begin{align}
+  \psi_a(\bm{r}) &= c_a (x - X_a)^{l_a}(y - Y_a)^{m_a}(z - Z_a)^{n_a}\, e^{-\delta_a|\bm{r}-\bm{R}_a|^2}, \\
+  \psi_b(\bm{r}) &= c_b (x - X_b)^{l_b}(y - Y_b)^{m_b}(z - Z_b)^{n_b}\, e^{-\delta_b|\bm{r}-\bm{R}_b|^2}.
+\end{align}
+Along a single Cartesian coordinate $x$, expand the sum of the two quadratic exponents and complete
+the square step by step \leanbadge{GintFormal.gaussian\_exponent\_complete\_square}:
+\begin{align}
+  \delta_a(x - X_a)^2 + \delta_b(x - X_b)^2
+  &= (\delta_a + \delta_b)x^2 - 2(\delta_a X_a + \delta_b X_b)x + (\delta_a X_a^2 + \delta_b X_b^2) \nonumber\\
+  &= \gamma_{ab}\left(x - \frac{\delta_a X_a + \delta_b X_b}{\gamma_{ab}}\right)^2
+     + \left[\delta_a X_a^2 + \delta_b X_b^2 - \frac{(\delta_a X_a + \delta_b X_b)^2}{\gamma_{ab}}\right].
+\end{align}
+Putting the bracketed constant term over the common denominator $\gamma_{ab} = \delta_a + \delta_b$ gives
+\begin{align}
+  \delta_a X_a^2 + \delta_b X_b^2 - \frac{(\delta_a X_a + \delta_b X_b)^2}{\delta_a + \delta_b}
+  &= \frac{(\delta_a + \delta_b)(\delta_a X_a^2 + \delta_b X_b^2) - (\delta_a^2 X_a^2 + 2\delta_a\delta_b X_a X_b + \delta_b^2 X_b^2)}{\delta_a + \delta_b} \nonumber\\
+  &= \frac{\delta_a\delta_b (X_a^2 - 2 X_a X_b + X_b^2)}{\delta_a + \delta_b}
+   = \frac{\delta_a \delta_b}{\gamma_{ab}}(X_a - X_b)^2.
+\end{align}
+Substituting this back into $e^{-\delta_a(x-X_a)^2} e^{-\delta_b(x-X_b)^2} = e^{-[\delta_a(x-X_a)^2 + \delta_b(x-X_b)^2]}$
+and summing the three Cartesian axes $\alpha \in \{x, y, z\}$ establishes the \emph{Gaussian product theorem}
+\leanbadge{GintFormal.gaussian\_product\_1d}, \leanbadge{GintFormal.gaussian\_product\_3d}:
+\begin{equation}
+  \rho_{ab}(\bm{r}) = \psi_a(\bm{r})\psi_b(\bm{r})
+                    = f_{ab}(\bm{r})\, e^{-\gamma_{ab}|\bm{r} - \bm{R}_{ab}|^2},
+\end{equation}
+with combined exponent $\gamma_{ab}$, product center $\bm{R}_{ab}$, and exponential prefactor $K_{ab}$:
+\begin{equation}
+  \gamma_{ab} = \delta_a + \delta_b, \qquad
+  \bm{R}_{ab} = \frac{\delta_a \bm{R}_a + \delta_b \bm{R}_b}{\gamma_{ab}}, \qquad
+  K_{ab} = \exp\!\left(-\frac{\delta_a \delta_b}{\gamma_{ab}} |\bm{R}_a - \bm{R}_b|^2\right),
+\end{equation}
+and Cartesian polynomial prefactor
+\begin{equation}
+  f_{ab}(\bm{r}) = c_a c_b K_{ab}\,
+    (x - X_a)^{l_a}(x - X_b)^{l_b}
+    (y - Y_a)^{m_a}(y - Y_b)^{m_b}
+    (z - Z_a)^{n_a}(z - Z_b)^{n_b}.
+\end{equation}
+Primitive pairs whose Gaussian decay exponent exceeds the threshold $\tau_{\mathrm{pair}}$ (default
+$\tau_{\mathrm{pair}} = 100$),
+\begin{equation}
+  \frac{\delta_a \delta_b}{\gamma_{ab}} |\bm{R}_a - \bm{R}_b|^2 > \tau_{\mathrm{pair}},
+\end{equation}
+are screened at pair creation. Finally, shifting the integration variable $u = x - X$ yields the
+elementary 1D Gaussian integral, which is independent of the center $X$
+\leanbadge{GintFormal.integral\_gaussian\_shifted}:
+\begin{equation}
+  \label{eq:gauss_1d_int}
+  \int_{-\infty}^{\infty} e^{-\gamma(x - X)^2}\, dx
+  = \int_{-\infty}^{\infty} e^{-\gamma u^2}\, du
+  = \sqrt{\frac{\pi}{\gamma}} \qquad (\gamma > 0).
+\end{equation}
+
+% ============================================================================
+\section{Sasaki's Differential-Operator Algebra (Step-by-Step Derivation)}
+% ============================================================================
+
+This section derives Sasaki's differential-operator algebra step by step, matching the Lean~4
+\texttt{calc} chains in \texttt{Glad.lean}, \texttt{Convolution.lean}, \texttt{Ginta.lean}, and
+\texttt{Boys.lean} line for line.
+
+\subsection{Core Idea and GLAD Recurrence (\texttt{FIAD} / \texttt{gint\_glad\_step})}
+Along a single Cartesian axis (abbreviating $\gamma \equiv \gamma_{ab} \neq 0$ and $X \equiv X_{ab}$),
+we wish to handle the polynomial factor $(x - X_a)^{l_a}(x - X_b)^{l_b}$ multiplying
+$g(x; X) \equiv e^{-\gamma(x - X)^2}$. Sasaki's insight is to rewrite every polynomial in the
+electronic coordinate $x$ as a \emph{differential operator with respect to the Gaussian center $X$}.
+Because $X$ is an external parameter rather than an integration variable, any operator in
+$\partial/\partial X$ can be pulled outside the spatial integral over $x$, reducing arbitrary
+angular-momentum integrals to center derivatives of the elementary $s$-type Gaussian integral.
+
+\paragraph{Step 1: Fundamental multiplication identity.}
+Differentiating $g(x; X) = e^{-\gamma(x - X)^2}$ with respect to $X$ by the chain rule gives
+\leanbadge{GintFormal.hasDerivAt\_gauss1d\_X}:
+\begin{equation}
+  \frac{\partial}{\partial X} e^{-\gamma(x - X)^2}
+  = \bigl[-\gamma \cdot 2(x - X) \cdot (-1)\bigr]\, e^{-\gamma(x - X)^2}
+  = 2\gamma(x - X)\, e^{-\gamma(x - X)^2}.
+\end{equation}
+Dividing both sides by $2\gamma$ ($\gamma \neq 0$) gives the basic identity
+\leanbadge{GintFormal.mul\_x\_sub\_X\_gauss1d}:
+\begin{equation}
+  \label{eq:x_minus_X}
+  (x - X)\, e^{-\gamma(x - X)^2}
+  = \frac{1}{2\gamma}\,\frac{\partial}{\partial X} e^{-\gamma(x - X)^2}.
+\end{equation}
+Notice also that since $g(x; X) = f(x - X)$ depends only on the difference $x - X$, differentiating
+by the chain rule $k$ times with respect to $X$ picks up one factor of $-1$ at each step
+\leanbadge{GintFormal.iteratedDeriv\_gauss1d\_X\_eq\_neg\_x}:
+\begin{equation}
+  \label{eq:dX_vs_dx}
+  \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}
+  = (-1)^k \frac{\partial^k}{\partial x^k} e^{-\gamma(x - X)^2}.
+\end{equation}
+For an arbitrary atomic center $A$, write $x - A = (X - A) + (x - X)$, distribute over
+$e^{-\gamma(x - X)^2}$, and substitute Eq.~\eqref{eq:x_minus_X}
+\leanbadge{GintFormal.mul\_x\_sub\_A\_gauss1d}:
+\begin{align}
+  \label{eq:x_minus_A}
+  (x - A)\, e^{-\gamma(x - X)^2}
+  &= \bigl[(X - A) + (x - X)\bigr]\, e^{-\gamma(x - X)^2} \nonumber\\
+  &= (X - A)\, e^{-\gamma(x - X)^2} + (x - X)\, e^{-\gamma(x - X)^2} \nonumber\\
+  &= (X - A)\, e^{-\gamma(x - X)^2} + \frac{1}{2\gamma}\,\frac{\partial}{\partial X} e^{-\gamma(x - X)^2}.
+\end{align}
+
+\paragraph{Step 2: Two-term Leibniz identity for a linear factor.}
+For any smooth function $f(X)$, we need the $k$-th derivative of $(X - A)\, f(X)$ with respect to
+$X$. We prove by induction on $k$ \leanbadge{GintFormal.iteratedDeriv\_linear\_mul} that
+\begin{equation}
+  \label{eq:leibniz_lin}
+  \frac{\partial^k}{\partial X^k}\Bigl[(X - A)\, f(X)\Bigr]
+  = (X - A)\frac{\partial^k f}{\partial X^k}
+    + k\,\frac{\partial^{k-1} f}{\partial X^{k-1}}
+\end{equation}
+(where the second term is understood as $0$ for $k = 0$). Indeed, $k = 0$ is the identity
+$(X - A)f(X) = (X - A)f(X)$; assuming Eq.~\eqref{eq:leibniz_lin} for $k$, differentiating once
+more with the product rule yields
+\begin{align}
+  \frac{\partial^{k+1}}{\partial X^{k+1}}\Bigl[(X - A)\, f(X)\Bigr]
+  &= \frac{\partial}{\partial X}\left[(X - A)\frac{\partial^k f}{\partial X^k}
+       + k\,\frac{\partial^{k-1} f}{\partial X^{k-1}}\right] \nonumber\\
+  &= \left(1\cdot \frac{\partial^k f}{\partial X^k} + (X - A)\frac{\partial^{k+1} f}{\partial X^{k+1}}\right)
+     + k\,\frac{\partial^k f}{\partial X^k} \nonumber\\
+  &= (X - A)\frac{\partial^{k+1} f}{\partial X^{k+1}} + (k + 1)\,\frac{\partial^k f}{\partial X^k},
+\end{align}
+completing the induction.
+
+\paragraph{Step 3: Inductive derivation of the three-term GLAD recurrence.}
+Suppose a degree-$d$ polynomial $P(x)$ multiplying $e^{-\gamma(x - X)^2}$ has been represented as
+\begin{equation}
+  \label{eq:glad_ansatz}
+  P(x)\, e^{-\gamma(x - X)^2}
+  = \sum_{k=0}^{d} q_k \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2},
+\end{equation}
+where the scalar coefficients satisfy $q_k = 0$ for all $k > d$. We now multiply both sides by
+$(x - A)$. Because the factor $(x - A)$ does not depend on $X$, it commutes with
+$\partial^k/\partial X^k$. Applying this commutativity, substituting Eq.~\eqref{eq:x_minus_A},
+and then applying Eq.~\eqref{eq:leibniz_lin} to the first term gives, for every $k \ge 0$,
+\begin{align}
+  (x - A)\frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}
+  &= \frac{\partial^k}{\partial X^k}\Bigl[(x - A)\, e^{-\gamma(x - X)^2}\Bigr] \nonumber\\
+  &= \frac{\partial^k}{\partial X^k}\left[(X - A)\, e^{-\gamma(x - X)^2}
+       + \frac{1}{2\gamma}\,\frac{\partial}{\partial X} e^{-\gamma(x - X)^2}\right] \nonumber\\
+  &= \frac{\partial^k}{\partial X^k}\Bigl[(X - A)\, e^{-\gamma(x - X)^2}\Bigr]
+     + \frac{1}{2\gamma}\,\frac{\partial^{k+1}}{\partial X^{k+1}} e^{-\gamma(x - X)^2} \nonumber\\
+  &= k\,\frac{\partial^{k-1}}{\partial X^{k-1}} e^{-\gamma(x - X)^2}
+     + (X - A)\frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}
+     + \frac{1}{2\gamma}\,\frac{\partial^{k+1}}{\partial X^{k+1}} e^{-\gamma(x - X)^2}.
+\end{align}
+Substituting this identity into $(x - A)\, P(x)\, e^{-\gamma(x - X)^2}$ and splitting into three
+sums gives \leanbadge{GintFormal.gladStep\_sound}:
+\begin{align}
+  (x - A)\, P(x)\, e^{-\gamma(x - X)^2}
+  &= \Bigg[
+       \sum_{k=1}^{d} k\,q_k \frac{\partial^{k-1}}{\partial X^{k-1}}
+       + \sum_{k=0}^{d} (X - A)\,q_k \frac{\partial^k}{\partial X^k}
+       + \sum_{k=0}^{d} \frac{1}{2\gamma}\,q_k \frac{\partial^{k+1}}{\partial X^{k+1}}
+     \Bigg] e^{-\gamma(x - X)^2}.
+\end{align}
+Now re-index each sum onto the common derivative order $m$:
+\begin{itemize}
+  \item First sum: set $m = k - 1$ ($k = m + 1$, $m = 0,\dots,d-1$). Since $q_{d+1} = q_{d+2} = 0$,
+        we may extend the upper limit to $m = d + 1$ without changing the sum.
+  \item Second sum: rename $k \to m$, and extend to $m = d + 1$ using $q_{d+1} = 0$.
+  \item Third sum: set $m = k + 1$ ($k = m - 1$, $m = 1,\dots,d+1$), and include $m = 0$ with the
+        boundary convention $q_{-1} = 0$.
+\end{itemize}
+Combining the three sums over $m = 0, \dots, d + 1$ (and renaming $m \to k$) gives
+\begin{align}
+  (x - A)\, P(x)\, e^{-\gamma(x - X)^2}
+  &= \Bigg[
+       \sum_{m=0}^{d+1} (m + 1)\,q_{m+1} \frac{\partial^m}{\partial X^m}
+       + \sum_{m=0}^{d+1} (X - A)\,q_m \frac{\partial^m}{\partial X^m} \nonumber\\
+  &\qquad
+       + \sum_{m=0}^{d+1} \frac{1}{2\gamma}\,q_{m-1} \frac{\partial^m}{\partial X^m}
+     \Bigg] e^{-\gamma(x - X)^2} \nonumber\\
+  &= \sum_{k=0}^{d+1} q'_k \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2},
+\end{align}
+yielding Sasaki's three-term \emph{GLAD recurrence} (original subroutine \texttt{FIAD}):
+\begin{equation}
+  \label{eq:glad}
+  q'_k = (k + 1)\,q_{k+1} + (X - A)\,q_k + \frac{1}{2\gamma}\,q_{k-1},
+  \qquad k = 0, 1, \dots, d + 1,
+  \qquad (q_{-1} = q_{d+1} = q_{d+2} = 0).
+\end{equation}
+
+\paragraph{Worked verification ($d = 0 \to 1 \to 2$).}
+Starting from $P(x) = 1$ ($d = 0$, $q_0 = 1$, $q_{k \ge 1} = 0$) \leanbadge{GintFormal.glad\_deg2\_example}:
+\begin{itemize}
+  \item \emph{After one step} (multiplying by $x - A$):
+        \begin{equation*}
+          q'_0 = 1\cdot 0 + (X - A)\cdot 1 + 0 = X - A,
+          \qquad
+          q'_1 = 2\cdot 0 + (X - A)\cdot 0 + \frac{1}{2\gamma}\cdot 1 = \frac{1}{2\gamma}.
+        \end{equation*}
+  \item \emph{After two steps} (multiplying by $(x - A)^2$):
+        \begin{align*}
+          q''_0 &= 1\cdot q'_1 + (X - A)q'_0 + 0 = (X - A)^2 + \frac{1}{2\gamma}, \\
+          q''_1 &= 2\cdot 0 + (X - A)q'_1 + \frac{1}{2\gamma}q'_0
+                 = \frac{X - A}{2\gamma} + \frac{X - A}{2\gamma} = \frac{X - A}{\gamma}, \\
+          q''_2 &= 3\cdot 0 + (X - A)\cdot 0 + \frac{1}{2\gamma}q'_1 = \frac{1}{4\gamma^2}.
+        \end{align*}
+        Direct check: differentiating $e^{-\gamma(x-X)^2}$ twice gives
+        $\partial_X e^{-\gamma(x-X)^2} = 2\gamma(x-X)e^{-\gamma(x-X)^2}$ and
+        $\partial_X^2 e^{-\gamma(x-X)^2} = [4\gamma^2(x-X)^2 - 2\gamma]e^{-\gamma(x-X)^2}$, so
+        \begin{align*}
+          \left[q''_0 + q''_1 \partial_X + q''_2 \partial_X^2\right] e^{-\gamma(x-X)^2}
+          &= \Bigl[(X-A)^2 + \tfrac{1}{2\gamma} + 2(X-A)(x-X) \\
+          &\qquad + (x-X)^2 - \tfrac{1}{2\gamma}\Bigr] e^{-\gamma(x-X)^2} \\
+          &= \bigl[(x - X) + (X - A)\bigr]^2 e^{-\gamma(x-X)^2} = (x - A)^2 e^{-\gamma(x-X)^2}.
+        \end{align*}
+\end{itemize}
+The coefficient $q_k$ is algebraically identical to the Hermite-Gaussian expansion coefficient
+$E_k^{l_a, l_b}$ later introduced by McMurchie and Davidson (1978). Applying Eq.~\eqref{eq:glad}
+$l_a$ times with shift $X_{ab} - X_a$ and $l_b$ times with shift $X_{ab} - X_b$ starting from
+$Q^{(0,0)}_x = (1)$ yields the unique degree-$(l_a + l_b)$ polynomial
+\leanbadge{GintFormal.gladPoly\_sound}:
+\begin{equation}
+  (x - X_a)^{l_a}(x - X_b)^{l_b}\, e^{-\gamma_{ab}(x - X_{ab})^2}
+  = Q_{x,ab}^{(l_a, l_b)}\!\left(\frac{\partial}{\partial X_{ab}}\right) e^{-\gamma_{ab}(x - X_{ab})^2}.
+\end{equation}
+In \texttt{libgint\_c}, the entire table $\{Q_{\alpha,ab}^{(n_a, n_b)}\}$ for
+$0 \le n_a \le l_a^{\max}$, $0 \le n_b \le l_b^{\max}$ is precomputed once per shell pair and
+shared across all Cartesian components and integral types.
+
+\subsection{Factoring Out the Operators and Relative-Coordinate Convolution (\texttt{FIAB})}
+Substituting the 1D operator representations of $\rho_{ab}(\bm{r}_1)$ and $\rho_{cd}(\bm{r}_2)$
+into a primitive two-electron integral gives
+\begin{align}
+  [ab|cd]_{\mathrm{prim}}
+  &= c_a c_b c_c c_d K_{ab} K_{cd} \iint
+     \left[\prod_{\alpha \in \{x,y,z\}} Q_{\alpha,ab}\!\left(\frac{\partial}{\partial R_{ab,\alpha}}\right)
+           e^{-\gamma_{ab}(r_{1,\alpha} - R_{ab,\alpha})^2}\right] \nonumber\\
+  &\qquad\qquad\qquad\qquad \times \frac{1}{|\bm{r}_1 - \bm{r}_2|}
+     \left[\prod_{\beta \in \{x,y,z\}} Q_{\beta,cd}\!\left(\frac{\partial}{\partial R_{cd,\beta}}\right)
+           e^{-\gamma_{cd}(r_{2,\beta} - R_{cd,\beta})^2}\right] d\bm{r}_1\, d\bm{r}_2.
+\end{align}
+Because the Gaussian factors decay super-exponentially and $1/|\bm{r}_1 - \bm{r}_2|$ is locally
+integrable in $\mathbb{R}^3$, differentiation with respect to the center parameters $\bm{R}_{ab}$
+and $\bm{R}_{cd}$ commutes with integration over $\bm{r}_1$ and $\bm{r}_2$. Pulling all six 1D
+operators outside the integral yields
+\begin{equation}
+  \label{eq:eri_op_form}
+  [ab|cd]_{\mathrm{prim}}
+  = c_a c_b c_c c_d K_{ab} K_{cd}
+    \left[\prod_{\alpha \in \{x,y,z\}}
+      Q_{\alpha,ab}\!\left(\frac{\partial}{\partial R_{ab,\alpha}}\right)
+      Q_{\alpha,cd}\!\left(\frac{\partial}{\partial R_{cd,\alpha}}\right)\right]
+    I_{00}(\bm{R}_{ab}, \bm{R}_{cd}),
+\end{equation}
+where $I_{00}$ is the fundamental $(ss|ss)$ integral of two pure $s$-type Gaussians:
+\begin{equation}
+  \label{eq:I00_def}
+  I_{00}(\bm{R}_{ab}, \bm{R}_{cd})
+  = \iint e^{-\gamma_{ab}|\bm{r}_1 - \bm{R}_{ab}|^2}
+          \frac{1}{|\bm{r}_1 - \bm{r}_2|}
+          e^{-\gamma_{cd}|\bm{r}_2 - \bm{R}_{cd}|^2}\, d\bm{r}_1\, d\bm{r}_2.
+\end{equation}
+
+\paragraph{Reduction to the relative vector $\bm{s}$.}
+Shifting integration variables to $\bm{u}_1 = \bm{r}_1 - \bm{R}_{ab}$ and
+$\bm{u}_2 = \bm{r}_2 - \bm{R}_{cd}$ ($d\bm{r}_1\,d\bm{r}_2 = d\bm{u}_1\,d\bm{u}_2$) turns
+$\bm{r}_1 - \bm{r}_2$ into $\bm{u}_1 - \bm{u}_2 + (\bm{R}_{ab} - \bm{R}_{cd})$, so $I_{00}$
+depends on the two centers solely through the relative displacement vector
+\begin{equation}
+  \bm{s} = (s_x, s_y, s_z) = \bm{R}_{ab} - \bm{R}_{cd},
+  \qquad s = |\bm{s}| = \sqrt{s_x^2 + s_y^2 + s_z^2}.
+\end{equation}
+By rotational invariance of $|\bm{u}_1 - \bm{u}_2 + \bm{s}|$, $I_{00}$ is a purely radial function
+of $s^2 = s_x^2 + s_y^2 + s_z^2$.
+
+Since $s_\alpha = R_{ab,\alpha} - R_{cd,\alpha}$, applying the chain rule repeatedly to any smooth
+function $g$ gives \leanbadge{GintFormal.iteratedDeriv\_comp\_sub\_const},
+\leanbadge{GintFormal.iteratedDeriv\_comp\_const\_sub}:
+\begin{equation}
+  \frac{\partial^i}{\partial R_{ab,\alpha}^i} g(R_{ab,\alpha} - R_{cd,\alpha})
+  = g^{(i)}(s_\alpha),
+  \qquad
+  \frac{\partial^j}{\partial R_{cd,\alpha}^j} g(R_{ab,\alpha} - R_{cd,\alpha})
+  = (-1)^j g^{(j)}(s_\alpha).
+\end{equation}
+Writing the bra and ket 1D polynomials explicitly as
+\begin{equation}
+  Q_{\alpha,ab}(t) = \sum_{i=0}^{d_{ab}} a_i t^i,
+  \qquad
+  Q_{\alpha,cd}(t) = \sum_{j=0}^{d_{cd}} b_j t^j,
+\end{equation}
+and applying the bra operator after the ket operator yields
+\leanbadge{GintFormal.fiab\_convolution\_sound}:
+\begin{align}
+  Q_{\alpha,ab}\!\left(\frac{\partial}{\partial R_{ab,\alpha}}\right)
+  Q_{\alpha,cd}\!\left(\frac{\partial}{\partial R_{cd,\alpha}}\right) g(R_{ab,\alpha} - R_{cd,\alpha})
+  &= \sum_{i=0}^{d_{ab}} a_i \frac{\partial^i}{\partial R_{ab,\alpha}^i}
+     \left[\sum_{j=0}^{d_{cd}} (-1)^j b_j\, g^{(j)}(R_{ab,\alpha} - R_{cd,\alpha})\right] \nonumber\\
+  &= \sum_{i=0}^{d_{ab}} \sum_{j=0}^{d_{cd}} (-1)^j a_i b_j\, g^{(i+j)}(s_\alpha) \nonumber\\
+  &= \sum_{n=0}^{d_{ab}+d_{cd}} \bar{q}_{\alpha,n}\, g^{(n)}(s_\alpha),
+\end{align}
+where we collected all index pairs $(i, j)$ with $i + j = n$ into the alternating-sign Cauchy
+product (\texttt{FIAB} / \texttt{gint\_poly\_mul\_neg}):
+\begin{equation}
+  \bar{q}_{\alpha,n}
+  = \sum_{\substack{i + j = n \\ 0 \le i \le d_{ab},\; 0 \le j \le d_{cd}}} (-1)^j\, a_i\, b_j.
+\end{equation}
+
+\subsection{GINTA Transformation (\texttt{FFNTA}) and Sasaki Coefficients $A_{n,p}$}
+We must now evaluate $Q_x(\partial/\partial s_x)\, Q_y(\partial/\partial s_y)\, Q_z(\partial/\partial s_z)\, g(\bm{s})$
+when $g(\bm{s}) = f(s_x^2 + s_y^2 + s_z^2)$ is a smooth function of $u = s^2 = s_x^2 + s_y^2 + s_z^2$
+(specifically, $f(u) = F_0(\mu u)$ or $e^{-\mu u}$).
+
+\paragraph{Step 1: Non-singular radial operator $D_s$.}
+Differentiating $s = \sqrt{s_x^2 + s_y^2 + s_z^2}$ with respect to $s_\alpha$ gives
+\begin{equation}
+  \frac{\partial s}{\partial s_\alpha}
+  = \frac{2 s_\alpha}{2\sqrt{s_x^2 + s_y^2 + s_z^2}}
+  = \frac{s_\alpha}{s}.
+\end{equation}
+Equivalently, working directly with the squared radius $u = s^2 = s_x^2 + s_y^2 + s_z^2$ avoids
+any division by $s$ at the origin $s = 0$: since $\partial u / \partial s_\alpha = 2 s_\alpha$,
+the chain rule gives, for every smooth profile $f(u)$ and every $\bm{s} \in \mathbb{R}^3$
+(including $\bm{s} = \bm{0}$),
+\begin{equation}
+  \label{eq:ds_chain}
+  \frac{\partial}{\partial s_\alpha} f(s^2)
+  = 2 s_\alpha\, f'(s^2)
+  = s_\alpha\, \bigl(2 f'(s^2)\bigr)
+  = s_\alpha\, D_s f(s^2),
+  \qquad
+  D_s \equiv \frac{1}{s}\frac{d}{ds} = 2\frac{d}{d(s^2)}.
+\end{equation}
+Thus $D_s^k [f(s^2)] = 2^k f^{(k)}(s^2)$ is globally $C^\infty$ on all of $\mathbb{R}^3$, and
+each application of $D_s$ preserves radial symmetry.
+
+\paragraph{Step 2: Computing the first four powers by hand ($n = 1, 2, 3, 4$).}
+Applying the product rule together with Eq.~\eqref{eq:ds_chain} gives the basic step
+\begin{equation}
+  \frac{\partial}{\partial s_\alpha}\Bigl[s_\alpha^m\, h(s^2)\Bigr]
+  = m s_\alpha^{m-1}\, h(s^2) + s_\alpha^{m+1}\, D_s h(s^2).
+\end{equation}
+Iterating from $n = 0$ (writing $g = f(s^2)$ for brevity):
+\begin{align*}
+  n = 1: &\quad \frac{\partial}{\partial s_\alpha} g = s_\alpha\, D_s g, \\
+  n = 2: &\quad \frac{\partial^2}{\partial s_\alpha^2} g
+                = \frac{\partial}{\partial s_\alpha}\bigl(s_\alpha D_s g\bigr)
+                = s_\alpha^2 D_s^2 g + 1\cdot D_s g, \\
+  n = 3: &\quad \frac{\partial^3}{\partial s_\alpha^3} g
+                = \bigl(2 s_\alpha D_s^2 g + s_\alpha^3 D_s^3 g\bigr) + s_\alpha D_s^2 g
+                = s_\alpha^3 D_s^3 g + 3 s_\alpha D_s^2 g, \\
+  n = 4: &\quad \frac{\partial^4}{\partial s_\alpha^4} g
+                = \bigl(3 s_\alpha^2 D_s^3 g + s_\alpha^4 D_s^4 g\bigr)
+                  + 3\bigl(D_s^2 g + s_\alpha^2 D_s^3 g\bigr)
+                = s_\alpha^4 D_s^4 g + 6 s_\alpha^2 D_s^3 g + 3 D_s^2 g.
+\end{align*}
+
+\paragraph{Step 3: General inductive proof and closed form of $A_{n,p}$.}
+For every integer $n \ge 0$, every smooth $f : \mathbb{R} \to \mathbb{R}$, and any constant $c \in \mathbb{R}$
+(representing the sum of squares of the other two coordinates),
+\leanbadge{GintFormal.ginta\_power\_1d}:
+\begin{equation}
+  \label{eq:ginta_power}
+  \frac{d^n}{dx^n}\Bigl[f(x^2 + c)\Bigr]
+  = \sum_{p=0}^{\lfloor n/2 \rfloor} A_{n,p}\, x^{n - 2p}\, 2^{n - p}\, f^{(n - p)}(x^2 + c),
+\end{equation}
+where the universal combinatorial coefficients $A_{n,p}$ satisfy
+\leanbadge{GintFormal.sasakiA\_closed\_form}:
+\begin{equation}
+  \label{eq:anp}
+  A_{0,0} = 1, \qquad
+  A_{n+1, p} = A_{n, p} + (n - 2p + 2)\,A_{n, p-1}, \qquad
+  A_{n,p} = \frac{n!}{2^p\, p!\, (n - 2p)!}
+\end{equation}
+(with the boundary convention $A_{n,p} = 0$ whenever $p < 0$ or $2p > n$).
+
+\begin{proof}
+For $n = 0$, Eq.~\eqref{eq:ginta_power} reduces to $f(x^2 + c) = A_{0,0}\, x^0 2^0 f(x^2 + c)$
+with $A_{0,0} = 1$. Assume Eq.~\eqref{eq:ginta_power} holds for $n$. Differentiating both sides
+with respect to $x$ by the product rule and chain rule gives
+\begin{align}
+  \frac{d^{n+1}}{dx^{n+1}}\Bigl[f(x^2 + c)\Bigr]
+  &= \sum_{p=0}^{\lfloor n/2 \rfloor} A_{n,p} \Bigl[
+       (n - 2p)\, x^{n - 2p - 1}\, 2^{n - p}\, f^{(n - p)}(x^2 + c) \nonumber\\
+  &\qquad\qquad\qquad
+       + x^{n - 2p + 1}\, 2^{n - p + 1}\, f^{(n - p + 1)}(x^2 + c)
+     \Bigr].
+\end{align}
+Split the right-hand side into two sums. In the first sum, when $n = 2m$ is even, the final term
+$p = m$ vanishes because $n - 2p = 0$. Re-indexing the first sum via $p' = p + 1$
+(so $p = p' - 1$, $n - 2p - 1 = (n + 1) - 2p'$, $n - p = (n + 1) - p'$, and $n - 2p = n - 2p' + 2$)
+and renaming $p' \to p$ aligns every exponent with the second sum:
+\begin{align}
+  \frac{d^{n+1}}{dx^{n+1}}\Bigl[f(x^2 + c)\Bigr]
+  &= \sum_{p=1}^{\lfloor (n+1)/2 \rfloor} (n - 2p + 2)\, A_{n, p-1}\, x^{(n+1) - 2p}\, 2^{(n+1) - p}\, f^{((n+1) - p)}(x^2 + c) \nonumber\\
+  &\qquad + \sum_{p=0}^{\lfloor n/2 \rfloor} A_{n,p}\, x^{(n+1) - 2p}\, 2^{(n+1) - p}\, f^{((n+1) - p)}(x^2 + c) \nonumber\\
+  &= \sum_{p=0}^{\lfloor (n+1)/2 \rfloor}
+     \Bigl[A_{n,p} + (n - 2p + 2)\,A_{n, p-1}\Bigr]\,
+     x^{(n+1) - 2p}\, 2^{(n+1) - p}\, f^{((n+1) - p)}(x^2 + c),
+\end{align}
+where in the odd case $n = 2m + 1$ the top term $p = m + 1$ of the second sum contributes $0$ since
+$A_{2m+1, m+1} = 0$. This proves both Eq.~\eqref{eq:ginta_power} and the recurrence in Eq.~\eqref{eq:anp}.
+
+To verify the closed form $A_{n,p} = \frac{n!}{2^p\, p!\, (n - 2p)!}$ by induction on $n$
+(equivalently $2^p p! (n - 2p)! A_{n,p} = n!$, \leanbadge{GintFormal.sasakiA\_closed\_form\_nat}):
+for $n = 0$ we have $2^0 0! 0! A_{0,0} = 1 = 0!$, and for $p = 0$ we have $A_{n,0} = 1 = n!/n!$.
+For $1 \le p \le \lfloor (n+1)/2 \rfloor$, if $2p \le n$ then writing
+$(n + 1 - 2p)! = (n + 1 - 2p)(n - 2p)!$ and $(n - 2p + 2)! = (n - 2p + 2)(n + 1 - 2p)!$ gives
+\begin{align}
+  A_{n,p} + (n - 2p + 2)\,A_{n, p-1}
+  &= \frac{n!}{2^p\, p!\, (n - 2p)!}
+     + (n - 2p + 2)\,\frac{n!}{2^{p-1}\,(p-1)!\,(n - 2p + 2)!} \nonumber\\
+  &= \frac{n!\,(n + 1 - 2p)}{2^p\, p!\, (n + 1 - 2p)!}
+     + \frac{n!\,(2p)}{2^p\, p!\, (n + 1 - 2p)!} \nonumber\\
+  &= \frac{(n + 1 - 2p + 2p)\,n!}{2^p\, p!\, (n + 1 - 2p)!}
+   = \frac{(n + 1)!}{2^p\, p!\, (n + 1 - 2p)!}
+   = A_{n+1, p}.
+\end{align}
+In the boundary case $n + 1 = 2p$ (so $n = 2p - 1$), $A_{2p-1, p} = 0$ and $n - 2p + 2 = 1$, hence
+\begin{equation}
+  A_{2p, p}
+  = 0 + 1 \cdot A_{2p-1, p-1}
+  = \frac{(2p - 1)!}{2^{p-1} (p-1)!\, 1!}
+  = \frac{2p \cdot (2p - 1)!}{2p \cdot 2^{p-1} (p-1)!\, 0!}
+  = \frac{(2p)!}{2^p\, p!\, 0!}. \qedhere
+\end{equation}
+\end{proof}
+
+\begin{table}[ht]
+\centering
+\caption{Sasaki combinatorial coefficients $A_{n,p}$ for $0 \le n \le 8$.}
+\label{tab:anp}
+\begin{tabular}{c|rrrrrrrrr}
+\toprule
+$p \backslash n$ & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 \\
+\midrule
+0 & 1 & 1 & 1 & 1 & 1 & 1 & 1 & 1 & 1 \\
+1 &   &   & 1 & 3 & 6 & 10 & 15 & 21 & 28 \\
+2 &   &   &   &   & 3 & 15 & 45 & 105 & 210 \\
+3 &   &   &   &   &   &    & 15 & 105 & 420 \\
+4 &   &   &   &   &   &    &    &     & 105 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Step 4: 1D GINTA operator $H_\alpha(D_s)$ and 3D axis factorization.}
+Applying Eq.~\eqref{eq:ginta_power} term by term to a 1D differential operator polynomial
+$Q_\alpha(\partial/\partial s_\alpha) = \sum_{n=0}^{N_\alpha} \bar{q}_{\alpha,n}(\partial/\partial s_\alpha)^n$
+and grouping all pairs $(n, p)$ with the same radial derivative order $k = n - p$
+(\texttt{FFNTA} / \texttt{gint\_ginta\_to\_H}, \leanbadge{GintFormal.gintaH\_sound}) gives
+\begin{align}
+  \label{eq:ginta_H}
+  \sum_{n=0}^{N_\alpha} \bar{q}_{\alpha,n} \frac{d^n}{dx^n}\Bigl[f(x^2 + c)\Bigr]
+  &= \sum_{n=0}^{N_\alpha} \bar{q}_{\alpha,n} \sum_{p=0}^{\lfloor n/2 \rfloor}
+     A_{n,p}\, x^{n - 2p}\, 2^{n - p}\, f^{(n - p)}(x^2 + c) \nonumber\\
+  &= \sum_{k=0}^{N_\alpha} h_{\alpha,k}(x)\, 2^k\, f^{(k)}(x^2 + c),
+\end{align}
+with coefficients
+\begin{equation}
+  h_{\alpha,k}(x)
+  = \sum_{\substack{n,p \ge 0 \\ n - p = k,\; 2p \le n}} \bar{q}_{\alpha,n}\, A_{n,p}\, x^{n - 2p}.
+\end{equation}
+
+Why can the three 1D operators $H_x, H_y, H_z$ be multiplied as ordinary scalar polynomials in $D_s$,
+even though $D_s$ itself does not commute with $s_\alpha$? Because $s_x, s_y, s_z$ are independent
+variables ($\partial s_z/\partial s_y = 0$, $\partial s_y/\partial s_x = \partial s_z/\partial s_x = 0$),
+we apply Eq.~\eqref{eq:ginta_H} sequentially one axis at a time
+\leanbadge{GintFormal.ginta\_3d\_factorization}:
+\begin{align}
+  \label{eq:ginta_3d}
+  &Q_x(\partial_{s_x})\, Q_y(\partial_{s_y})\, Q_z(\partial_{s_z})\, f(s_x^2 + s_y^2 + s_z^2) \nonumber\\
+  &\quad = Q_x(\partial_{s_x})\, Q_y(\partial_{s_y})
+           \left[\sum_{k_z=0}^{N_z} h_{z,k_z}(s_z)\, 2^{k_z} f^{(k_z)}(s_x^2 + s_y^2 + s_z^2)\right] \nonumber\\
+  &\quad = Q_x(\partial_{s_x})
+           \left[\sum_{k_z=0}^{N_z} \sum_{k_y=0}^{N_y} h_{y,k_y}(s_y)\, h_{z,k_z}(s_z)\,
+                 2^{k_y + k_z} f^{(k_y + k_z)}(s_x^2 + s_y^2 + s_z^2)\right] \nonumber\\
+  &\quad = \sum_{k_x=0}^{N_x} \sum_{k_y=0}^{N_y} \sum_{k_z=0}^{N_z}
+           h_{x,k_x}(s_x)\, h_{y,k_y}(s_y)\, h_{z,k_z}(s_z)\,
+           2^{k_x + k_y + k_z} f^{(k_x + k_y + k_z)}(s^2) \nonumber\\
+  &\quad = \sum_{k=0}^{N_x + N_y + N_z} h_k\, 2^k\, f^{(k)}(s^2),
+\end{align}
+where $h_k$ is literally the coefficient of $t^k$ in the ordinary scalar polynomial product
+$H(t) = H_x(t) H_y(t) H_z(t)$.
+
+\paragraph{Linear-molecule and mirror-plane fast path ($s_\alpha = 0$).}
+When $s_\alpha = 0$ (which holds for $\alpha = x, y$ on every linear molecule aligned with the
+$z$-axis, and for the normal axis of any mirror plane), $0^{n - 2p} = 0$ for every term with
+$n - 2p > 0$. Thus odd derivatives vanish identically \leanbadge{GintFormal.ginta\_at\_zero\_odd},
+and for even $n = 2k$ only $p = k$ survives \leanbadge{GintFormal.ginta\_at\_zero\_even},
+\leanbadge{GintFormal.sasakiA\_diag\_doubleFactorial}:
+\begin{equation}
+  A_{2k, k} = \frac{(2k)!}{2^k\, k!\, 0!}
+            = \frac{(2k)(2k - 1)(2k - 2)\cdots 2\cdot 1}{(2k)(2k - 2)\cdots 2}
+            = (2k - 1)!!,
+\end{equation}
+with $(-1)!! \equiv 1$ for $k = 0$. Hence $h_{\alpha,k} = \bar{q}_{\alpha,2k}\,(2k - 1)!!$. If
+every even-index $\bar{q}_{\alpha,2k}$ vanishes (odd parity across the symmetry plane), then
+$H_\alpha \equiv 0$ identically and the entire 3D contraction is skipped.
+
+\subsection{Boys Function $F_\nu(T)$: Action of $D_s^k$, Recurrences, and Evaluation}
+The Boys function of order $\nu \ge 0$ and argument $T \in \mathbb{R}$ is defined by
+\begin{equation}
+  \label{eq:boys_def}
+  F_\nu(T) = \int_0^1 t^{2\nu}\, e^{-T t^2}\, dt.
+\end{equation}
+At $T = 0$, the exponential equals $1$ and elementary power integration gives
+\leanbadge{GintFormal.boys\_zero}:
+\begin{equation}
+  F_\nu(0) = \int_0^1 t^{2\nu}\, dt = \left[\frac{t^{2\nu+1}}{2\nu + 1}\right]_0^1 = \frac{1}{2\nu + 1}.
+\end{equation}
+For $T > 0$ and $\nu = 0$, substituting $u = \sqrt{T}\,t$ ($dt = du/\sqrt{T}$) yields
+\begin{equation}
+  \label{eq:boys_f0}
+  F_0(T) = \frac{1}{\sqrt{T}} \int_0^{\sqrt{T}} e^{-u^2}\, du
+         = \frac{1}{2}\sqrt{\frac{\pi}{T}}\,\operatorname{erf}(\sqrt{T}).
+\end{equation}
+
+\paragraph{Differentiation under the integral sign and action of $D_s^k$.}
+For any fixed $T_0 \in \mathbb{R}$ and any $T \in (T_0 - 1, T_0 + 1)$, the integrand derivative
+satisfies $|{-t^{2\nu+2} e^{-T t^2}}| \le e^{|T_0|+1}$ uniformly on $t \in [0, 1]$. By dominated
+convergence for parametric integrals, we may differentiate Eq.~\eqref{eq:boys_def} under the
+integral sign \leanbadge{GintFormal.hasDerivAt\_boys}:
+\begin{equation}
+  \label{eq:boys_dT}
+  \frac{d}{dT} F_\nu(T)
+  = \int_0^1 t^{2\nu}\,(-t^2)\,e^{-T t^2}\,dt
+  = -\int_0^1 t^{2(\nu+1)}\,e^{-T t^2}\,dt
+  = -F_{\nu+1}(T).
+\end{equation}
+By induction on $j \ge 0$ \leanbadge{GintFormal.iteratedDeriv\_boys}, $F_\nu$ is $C^\infty$ on
+$\mathbb{R}$ and
+\begin{equation}
+  \frac{d^j}{dT^j} F_\nu(T) = (-1)^j F_{\nu+j}(T).
+\end{equation}
+Setting $f(u) = F_0(\mu u)$ (with $u = s^2$), repeated application of the chain rule gives
+$f^{(k)}(u) = \mu^k F_0^{(k)}(\mu u) = (-\mu)^k F_k(\mu u)$. Multiplying by $2^k$ yields the
+exact radial operator action \leanbadge{GintFormal.boys\_Ds\_action}:
+\begin{equation}
+  \label{eq:boys_Ds}
+  D_s^k\, F_0(\mu s^2)
+  = 2^k \frac{d^k}{du^k}\Bigl[F_0(\mu u)\Bigr]_{u=s^2}
+  = 2^k \cdot \mu^k \cdot (-1)^k F_k(\mu s^2)
+  = (-2\mu)^k F_k(\mu s^2).
+\end{equation}
+Combining Eqs.~\eqref{eq:ginta_3d} and~\eqref{eq:boys_Ds} reduces every Coulomb-type integral to
+a single dot product between the polynomial coefficients $h_k$ and the weighted Boys vector
+$W_k = (-2\mu)^k F_k(\mu s^2)$.
+
+\paragraph{Derivation of the upward and downward recurrences.}
+For any integer $k \ge 1$ (write $k = m + 1$, so $2k - 1 = 2m + 1$), integrate
+$F_m(T) = \int_0^1 e^{-T t^2}\, t^{2m}\, dt$ by parts on $[0, 1]$ with
+\begin{equation}
+  u(t) = e^{-T t^2}, \qquad u'(t) = -2T t\, e^{-T t^2}, \qquad
+  v(t) = \frac{t^{2m+1}}{2m + 1}, \qquad v'(t) = t^{2m}.
+\end{equation}
+Evaluating the boundary term and the remaining integral gives
+\begin{align}
+  F_m(T)
+  &= \Bigl[u(t)\,v(t)\Bigr]_0^1 - \int_0^1 u'(t)\,v(t)\,dt \nonumber\\
+  &= \left(\frac{e^{-T}}{2m + 1} - 0\right)
+     - \int_0^1 \left(-2T t\, e^{-T t^2}\right)\frac{t^{2m+1}}{2m + 1}\,dt \nonumber\\
+  &= \frac{e^{-T}}{2m + 1} + \frac{2T}{2m + 1} \int_0^1 t^{2(m+1)}\,e^{-T t^2}\,dt
+   = \frac{e^{-T} + 2T\, F_{m+1}(T)}{2m + 1}.
+\end{align}
+Multiplying both sides by $2k - 1 = 2m + 1$ proves the fundamental Boys identity
+\leanbadge{GintFormal.boys\_recurrence}:
+\begin{equation}
+  (2k - 1)\, F_{k-1}(T) = 2T\, F_k(T) + e^{-T} \qquad (k \ge 1,\; T \in \mathbb{R}).
+\end{equation}
+Solving for $F_{k-1}(T)$ or $F_k(T)$ yields the downward and upward recurrences
+\leanbadge{GintFormal.boys\_downward}, \leanbadge{GintFormal.boys\_upward}:
+\begin{align}
+  \label{eq:boys_rec}
+  F_{k-1}(T) &= \frac{2T\, F_k(T) + e^{-T}}{2k - 1}
+  &&\text{(downward)}, \\
+  F_k(T) &= \frac{(2k - 1)\,F_{k-1}(T) - e^{-T}}{2T}
+  &&\text{(upward, } T \neq 0\text{)}. \nonumber
+\end{align}
+In \texttt{libgint\_c} (\texttt{gint\_boys.c}), $F_0(T)\dots F_m(T)$ are evaluated to machine
+precision ($\lesssim 2\times 10^{-15}$) for arbitrary $m$:
+\begin{itemize}
+  \item For $0 \le T < T_{\mathrm{cut}} = 2m_{\max} + 36$: around the nearest precomputed grid
+        point $T_0$ of spacing $\Delta T = 1/64$ ($|\Delta| = |T - T_0| \le 1/128$), Eq.~\eqref{eq:boys_dT}
+        gives the 6-term Taylor expansion
+        \begin{equation}
+          F_m(T_0 + \Delta) = \sum_{j=0}^{5} \frac{(-\Delta)^j}{j!}\, F_{m+j}(T_0)
+                              + \mathcal{O}\!\left(\frac{\Delta^6}{6!}\right),
+          \qquad
+          \frac{|\Delta|^6}{6!} \le \frac{(1/128)^6}{720} < 4\times 10^{-16},
+        \end{equation}
+        followed by the unconditionally stable downward recurrence in Eq.~\eqref{eq:boys_rec}
+        (all summands positive, zero catastrophic cancellation).
+  \item For $T \ge T_{\mathrm{cut}}$: Eq.~\eqref{eq:boys_f0} followed by the upward recurrence in
+        Eq.~\eqref{eq:boys_rec} (stable since $2T \gg 2m_{\max}$).
+\end{itemize}
+
+% ============================================================================
+\section{Two-Electron and One-Electron Integrals (Complete Derivations)}
+% ============================================================================
+
+\subsection{Fundamental $(ss|ss)$ Integral $I_{00}$ and General Two-Electron ERIs}
+We derive the fundamental two-electron integral Eq.~\eqref{eq:I00_def} from elementary Gaussian
+integrals, abbreviating $\gamma_1 \equiv \gamma_{ab} > 0$, $\gamma_2 \equiv \gamma_{cd} > 0$,
+$\bm{R}_1 \equiv \bm{R}_{ab}$, $\bm{R}_2 \equiv \bm{R}_{cd}$, and $\bm{s} = \bm{R}_1 - \bm{R}_2$.
+
+\paragraph{Step 1: Laplace Gaussian integral representation of $1/r_{12}$.}
+For any $r > 0$, the half-line Gaussian integral $\int_0^\infty e^{-r^2 u^2}\,du = \frac{1}{2}\sqrt{\pi/r^2} = \frac{\sqrt{\pi}}{2r}$
+rearranges to \leanbadge{GintFormal.inv\_eq\_laplace\_gaussian}:
+\begin{equation}
+  \label{eq:laplace_invr}
+  \frac{1}{r} = \frac{2}{\sqrt{\pi}} \int_0^\infty e^{-u^2 r^2}\, du \qquad (r > 0).
+\end{equation}
+Substituting Eq.~\eqref{eq:laplace_invr} with $r = |\bm{r}_1 - \bm{r}_2|$ into Eq.~\eqref{eq:I00_def}
+decouples the three Cartesian axes completely:
+\begin{equation}
+  \label{eq:I00_factor}
+  I_{00}(\bm{s}) = \frac{2}{\sqrt{\pi}} \int_0^\infty J_x(u)\, J_y(u)\, J_z(u)\, du,
+\end{equation}
+where each 1D double Gaussian integral is
+\begin{equation}
+  J_\alpha(u) = \iint_{-\infty}^{\infty}
+    \exp\!\Bigl[-\gamma_1(x_1 - R_{1\alpha})^2 - u^2(x_1 - x_2)^2 - \gamma_2(x_2 - R_{2\alpha})^2\Bigr]
+    dx_1\, dx_2.
+\end{equation}
+
+\paragraph{Step 2: Evaluating the 1D double Gaussian integral $J_\alpha(u)$.}
+Fix $x_2$ and complete the square in $x_1$ using Section~2.2 with exponents $\gamma_1$ and $u^2$
+(defining $\tilde{\gamma} \equiv \gamma_1 u^2 / (\gamma_1 + u^2)$ and
+$C_1 \equiv (\gamma_1 R_{1\alpha} + u^2 x_2) / (\gamma_1 + u^2)$):
+\begin{equation}
+  \gamma_1(x_1 - R_{1\alpha})^2 + u^2(x_1 - x_2)^2
+  = (\gamma_1 + u^2)(x_1 - C_1)^2 + \tilde{\gamma}(x_2 - R_{1\alpha})^2.
+\end{equation}
+Integrating over $x_1 \in (-\infty, \infty)$ via Eq.~\eqref{eq:gauss_1d_int} yields
+\begin{equation}
+  J_\alpha(u)
+  = \sqrt{\frac{\pi}{\gamma_1 + u^2}}
+    \int_{-\infty}^{\infty}
+    \exp\!\Bigl[-\tilde{\gamma}(x_2 - R_{1\alpha})^2 - \gamma_2(x_2 - R_{2\alpha})^2\Bigr] dx_2.
+\end{equation}
+Apply Section~2.2 a second time in $x_2$ with exponents $\tilde{\gamma}$ and $\gamma_2$
+(introducing the reduced exponent $\mu \equiv \gamma_1 \gamma_2 / (\gamma_1 + \gamma_2)$):
+\begin{align}
+  (\gamma_1 + u^2)(\tilde{\gamma} + \gamma_2)
+  &= \gamma_1 u^2 + \gamma_2(\gamma_1 + u^2)
+   = \gamma_1\gamma_2 + (\gamma_1 + \gamma_2)u^2
+   = (\gamma_1 + \gamma_2)(\mu + u^2), \\
+  \frac{\tilde{\gamma}\gamma_2}{\tilde{\gamma} + \gamma_2}
+  &= \frac{\gamma_1\gamma_2 u^2}{\gamma_1\gamma_2 + (\gamma_1 + \gamma_2)u^2}
+   = \frac{\mu u^2}{\mu + u^2}.
+\end{align}
+Integrating over $x_2 \in (-\infty, \infty)$ via Eq.~\eqref{eq:gauss_1d_int} produces
+\leanbadge{GintFormal.double\_gaussian\_1d}:
+\begin{align}
+  J_\alpha(u)
+  &= \sqrt{\frac{\pi}{\gamma_1 + u^2}} \sqrt{\frac{\pi}{\tilde{\gamma} + \gamma_2}}
+     \exp\!\left(-\frac{\mu u^2}{\mu + u^2}\, s_\alpha^2\right) \nonumber\\
+  &= \frac{\pi}{\sqrt{(\gamma_1 + \gamma_2)(\mu + u^2)}}
+     \exp\!\left(-\frac{\mu u^2}{\mu + u^2}\, s_\alpha^2\right).
+\end{align}
+
+\paragraph{Step 3: Exact Boys change of variable $u = \sqrt{\mu}\,t/\sqrt{1 - t^2}$.}
+Multiplying the three axes $J_x(u) J_y(u) J_z(u)$ and inserting into Eq.~\eqref{eq:I00_factor} gives
+\begin{equation}
+  I_{00}(\bm{s})
+  = \frac{2\pi^{5/2}}{(\gamma_1 + \gamma_2)^{3/2}}
+    \int_0^\infty \frac{1}{(\mu + u^2)^{3/2}}
+    \exp\!\left(-\frac{\mu u^2}{\mu + u^2}\, s^2\right) du.
+\end{equation}
+Define the strictly increasing bijection $\varphi : (0, 1) \to (0, \infty)$ by
+\begin{equation}
+  u = \varphi(t) = \frac{\sqrt{\mu}\, t}{\sqrt{1 - t^2}}
+  \qquad\Longleftrightarrow\qquad
+  t = \frac{u}{\sqrt{\mu + u^2}}.
+\end{equation}
+Computing $\varphi'(t)$, $\mu + \varphi(t)^2$, and $\mu\varphi(t)^2/(\mu + \varphi(t)^2)$ explicitly:
+\begin{align}
+  \varphi'(t)
+  &= \frac{\sqrt{\mu}\sqrt{1 - t^2} - \sqrt{\mu}\,t \cdot \frac{-2t}{2\sqrt{1 - t^2}}}{1 - t^2}
+   = \frac{\sqrt{\mu}\bigl[(1 - t^2) + t^2\bigr]}{(1 - t^2)^{3/2}}
+   = \frac{\sqrt{\mu}}{(1 - t^2)^{3/2}}, \\
+  \mu + \varphi(t)^2
+  &= \mu + \frac{\mu t^2}{1 - t^2}
+   = \frac{\mu}{1 - t^2},
+  \qquad
+  \frac{\mu \varphi(t)^2}{\mu + \varphi(t)^2}
+   = \frac{\mu \cdot \frac{\mu t^2}{1 - t^2}}{\frac{\mu}{1 - t^2}}
+   = \mu t^2.
+\end{align}
+Therefore, the Jacobian factor $(1 - t^2)^{3/2}$ cancels identically:
+\begin{equation}
+  \frac{\varphi'(t)}{\bigl(\mu + \varphi(t)^2\bigr)^{3/2}}
+  = \frac{\sqrt{\mu}}{(1 - t^2)^{3/2}} \cdot \frac{(1 - t^2)^{3/2}}{\mu^{3/2}}
+  = \frac{\sqrt{\mu}}{\mu\sqrt{\mu}}
+  = \frac{1}{\mu}.
+\end{equation}
+By 1D change of variables on $(0, 1) \to (0, \infty)$ \leanbadge{GintFormal.boys\_laplace\_substitution},
+\begin{equation}
+  \int_0^\infty \frac{1}{(\mu + u^2)^{3/2}}
+  \exp\!\left(-\frac{\mu u^2}{\mu + u^2}\, s^2\right) du
+  = \frac{1}{\mu} \int_0^1 e^{-\mu s^2 t^2}\, dt
+  = \frac{1}{\mu}\, F_0(\mu s^2).
+\end{equation}
+Finally, simplifying the prefactor via
+$(\gamma_1 + \gamma_2)^{3/2}\mu = (\gamma_1 + \gamma_2)\sqrt{\gamma_1 + \gamma_2}\cdot \frac{\gamma_1\gamma_2}{\gamma_1 + \gamma_2} = \gamma_1\gamma_2\sqrt{\gamma_1 + \gamma_2}$
+yields the exact fundamental $(ss|ss)$ integral \leanbadge{GintFormal.fundamental\_I00\_eq}:
+\begin{equation}
+  \label{eq:I00_final}
+  I_{00}(\bm{s})
+  = \frac{2\pi^{5/2}}{\gamma_{ab}\gamma_{cd}\sqrt{\gamma_{ab} + \gamma_{cd}}}\, F_0(\mu s^2).
+\end{equation}
+Applying Eqs.~\eqref{eq:eri_op_form}, \eqref{eq:ginta_3d}, and~\eqref{eq:boys_Ds} gives the
+general two-electron Coulomb repulsion integral:
+\begin{equation}
+  \label{eq:eri_final}
+  [ab|cd] = \sum_{\text{prim}} c_a c_b c_c c_d K_{ab} K_{cd}\,
+            \frac{2\pi^{5/2}}{\gamma_{ab}\gamma_{cd}\sqrt{\gamma_{ab}+\gamma_{cd}}}
+            \sum_{k=0}^{N} h_k\, (-2\mu)^k F_k(\mu s^2).
+\end{equation}
+
+\subsection{Two-Electron Dirac Contact Interaction (\texttt{WOCI})}
+Replacing $1/r_{12}$ by $\delta(\bm{r}_1 - \bm{r}_2)$ collapses the $\bm{r}_2$ integral to
+$\bm{r}_2 = \bm{r}_1 \equiv \bm{r}$. Applying the 3D Gaussian product theorem
+(\leanbadge{GintFormal.gaussian\_product\_3d}) and integrating over $\bm{r} \in \mathbb{R}^3$
+via Eq.~\eqref{eq:gauss_1d_int} gives \leanbadge{GintFormal.contact\_prefactor\_eq}:
+\begin{align}
+  I_{00}^{\mathrm{contact}}(\bm{s})
+  &= \int_{\mathbb{R}^3} e^{-\gamma_1|\bm{r} - \bm{R}_1|^2 - \gamma_2|\bm{r} - \bm{R}_2|^2}\, d\bm{r}
+   = e^{-\mu s^2} \int_{\mathbb{R}^3} e^{-(\gamma_1 + \gamma_2)|\bm{r} - \bm{R}_{12}|^2}\, d\bm{r} \nonumber\\
+  &= \left(\frac{\pi}{\gamma_1 + \gamma_2}\right)^{3/2} e^{-\mu s^2}
+   = \frac{2\pi^{5/2}}{\gamma_1\gamma_2\sqrt{\gamma_1 + \gamma_2}}
+     \left(\frac{\mu}{2\pi}\, e^{-\mu s^2}\right).
+\end{align}
+For the radial profile $f(u) = e^{-\mu u}$, induction gives $f^{(k)}(u) = (-\mu)^k e^{-\mu u}$,
+hence \leanbadge{GintFormal.contact\_Ds\_action}:
+\begin{equation}
+  D_s^k e^{-\mu s^2} = 2^k (-\mu)^k e^{-\mu s^2} = (-2\mu)^k e^{-\mu s^2}.
+\end{equation}
+Therefore, substituting $F_k(\mu s^2) \mapsto \frac{\mu}{2\pi}\, e^{-\mu s^2}$ in
+Eq.~\eqref{eq:eri_final} with the identical polynomial $H(D_s)$ evaluates the exact contact
+integral for arbitrary angular momentum.
+
+\subsection{Exact Analytic $\delta_2 \to \infty$ Limits for One-Electron Integrals}
+Consider a unit-normalized 3D $s$-type Gaussian centered at $\bm{R}_C$ with exponent $\delta_2 > 0$:
+\begin{equation}
+  g_{\delta_2}(\bm{r}_2) = \left(\frac{\delta_2}{\pi}\right)^{3/2} e^{-\delta_2 |\bm{r}_2 - \bm{R}_C|^2}
+  \;\xrightarrow{\;\delta_2 \to \infty\;}\; \delta(\bm{r}_2 - \bm{R}_C).
+\end{equation}
+Setting $\gamma_1 \equiv \gamma_{ab} > 0$, $\gamma_2 \equiv \delta_2$, $\bm{R}_2 = \bm{R}_C$, and
+$Q_{cd} \equiv 1$ in Eq.~\eqref{eq:I00_final} and multiplying by $(\delta_2/\pi)^{3/2}$, the
+reduced exponent and prefactor converge analytically as $\delta_2 \to \infty$
+\leanbadge{GintFormal.limit\_mu\_delta2\_inf}, \leanbadge{GintFormal.limit\_pref\_delta2\_inf}:
+\begin{align}
+  \lim_{\delta_2 \to \infty} \mu
+  &= \lim_{\delta_2 \to \infty} \frac{\gamma_1 \delta_2}{\gamma_1 + \delta_2}
+   = \lim_{\delta_2 \to \infty} \frac{\gamma_1}{\gamma_1/\delta_2 + 1}
+   = \frac{\gamma_1}{0 + 1}
+   = \gamma_1, \label{eq:lim_mu} \\
+  \lim_{\delta_2 \to \infty}
+    \left(\frac{\delta_2}{\pi}\right)^{3/2}
+    \frac{2\pi^{5/2}}{\gamma_1 \delta_2 \sqrt{\gamma_1 + \delta_2}}
+  &= \lim_{\delta_2 \to \infty}
+    \frac{2\pi}{\gamma_1}\sqrt{\frac{\delta_2}{\gamma_1 + \delta_2}}
+   = \lim_{\delta_2 \to \infty}
+    \frac{2\pi}{\gamma_1}\sqrt{\frac{1}{\gamma_1/\delta_2 + 1}}
+   = \frac{2\pi}{\gamma_1}. \label{eq:lim_pref}
+\end{align}
+(Whereas the 1973 Fortran code approximated this limit numerically by setting
+$\delta_2 = 2\times 10^{40}$, \texttt{libgint\_c} evaluates these exact limits directly.)
+
+\subsubsection{1. Overlap Integral \texorpdfstring{$S_{ab} = \langle a | b \rangle$}{Sab = <a|b>}}
+Factoring into three 1D integrals via \leanbadge{GintFormal.gladPoly\_sound} reduces the overlap
+integral to evaluating $\int_{-\infty}^{\infty} \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}\, dx$
+for each $k \ge 0$ ($\gamma > 0$). For $k = 0$, Eq.~\eqref{eq:gauss_1d_int} yields $\sqrt{\pi/\gamma}$.
+For $k \ge 1$, Eq.~\eqref{eq:dX_vs_dx} converts the center derivative to an $x$-derivative:
+\begin{equation}
+  \int_{-\infty}^{\infty} \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}\, dx
+  = (-1)^k \int_{-\infty}^{\infty} \frac{d}{dx}\left[\frac{\partial^{k-1}}{\partial x^{k-1}} e^{-\gamma(x - X)^2}\right] dx.
+\end{equation}
+Every derivative $\frac{\partial^m}{\partial x^m} e^{-\gamma(x - X)^2}$ is a polynomial in
+$(x - X)$ times $e^{-\gamma(x - X)^2}$ and is therefore integrable on $\mathbb{R}$
+\leanbadge{GintFormal.integrable\_iteratedDeriv\_gauss1d\_x}. By the fundamental theorem of
+calculus on $\mathbb{R}$ (an integrable function with an integrable derivative has integral zero),
+every term with $k \ge 1$ vanishes identically \leanbadge{GintFormal.overlap\_1d\_deriv\_kill}:
+\begin{equation}
+  \label{eq:ovl_1d_kill}
+  \int_{-\infty}^{\infty} \frac{\partial^k}{\partial X^k} e^{-\gamma(x - X)^2}\, dx
+  = \begin{cases}
+      \sqrt{\pi / \gamma} & (k = 0), \\
+      0                   & (k \ge 1).
+    \end{cases}
+\end{equation}
+Thus only the $k = 0$ coefficient $q_{\alpha,ab}^{(0)}$ survives along each axis
+\leanbadge{GintFormal.overlap\_1d\_eq\_q0}:
+\begin{equation}
+  \label{eq:ovl_final}
+  S_{ab} = \sum_{\text{prim}} c_a c_b K_{ab} \left(\frac{\pi}{\gamma_{ab}}\right)^{3/2}
+           q_{x,ab}^{(0)}\, q_{y,ab}^{(0)}\, q_{z,ab}^{(0)}.
+\end{equation}
+
+\subsubsection{2. Arbitrary-Order Multipole Moments}
+For any multipole operator $(x - O_x)^{m_x}(y - O_y)^{m_y}(z - O_z)^{m_z}$ about origin $\bm{O}$,
+each factor $(r_\alpha - O_\alpha)$ multiplies the 1D GLAD representation via one application of
+Eq.~\eqref{eq:glad} with shift $R_{ab,\alpha} - O_\alpha$ and parameter $1/(2\gamma_{ab})$.
+Applying $m_\alpha$ such steps produces a degree-$(n_{a,\alpha} + n_{b,\alpha} + m_\alpha)$
+polynomial $\widetilde{Q}_{\alpha,ab}$; integrating over $r_\alpha$ via Eq.~\eqref{eq:ovl_1d_kill}
+again retains only its $k = 0$ coefficient $\tilde{q}_{\alpha,ab}^{(0)}$:
+\begin{equation}
+  \langle a | (x - O_x)^{m_x}(y - O_y)^{m_y}(z - O_z)^{m_z} | b \rangle
+  = \sum_{\text{prim}} c_a c_b K_{ab} \left(\frac{\pi}{\gamma_{ab}}\right)^{3/2}
+    \tilde{q}_{x,ab}^{(0)}\, \tilde{q}_{y,ab}^{(0)}\, \tilde{q}_{z,ab}^{(0)}.
+\end{equation}
+
+\subsubsection{3. Kinetic Energy Integral \texorpdfstring{$T_{ab} = \langle a | -\frac{1}{2}\nabla^2 | b \rangle$}{Tab = <a|-1/2 nabla^2|b>}}
+Write the 1D primitive factor as $\phi_n(x) = \xi^n e^{-\delta_a \xi^2}$ where $\xi \equiv x - X_a$.
+Differentiating once and then a second time with respect to $x$:
+\begin{align}
+  \frac{d}{dx}\phi_n(x)
+  &= \bigl[n\xi^{n-1} - 2\delta_a \xi^{n+1}\bigr] e^{-\delta_a \xi^2}
+   = n\,\phi_{n-1}(x) - 2\delta_a\,\phi_{n+1}(x), \\
+  \frac{d^2}{dx^2}\phi_n(x)
+  &= n\bigl[(n - 1)\phi_{n-2}(x) - 2\delta_a \phi_n(x)\bigr]
+     - 2\delta_a\bigl[(n + 1)\phi_n(x) - 2\delta_a \phi_{n+2}(x)\bigr] \nonumber\\
+  &= 4\delta_a^2\,\phi_{n+2}(x) - 2\delta_a(2n + 1)\,\phi_n(x) + n(n - 1)\,\phi_{n-2}(x).
+\end{align}
+Multiplying both sides by $-1/2$ proves the 1D kinetic identity
+\leanbadge{GintFormal.kinetic\_1d\_deriv2}:
+\begin{equation}
+  -\frac{1}{2}\frac{d^2}{dx^2}\phi_n(x)
+  = \delta_a(2n + 1)\,\phi_n(x) - 2\delta_a^2\,\phi_{n+2}(x) - \frac{1}{2}n(n - 1)\,\phi_{n-2}(x).
+\end{equation}
+Summing over the three axes with powers $(l_a, m_a, n_a)$ ($L_a = l_a + m_a + n_a$) collects the
+diagonal prefactor \leanbadge{GintFormal.kinetic\_3d\_mid\_factor}:
+\begin{equation}
+  (2l_a + 1) + (2m_a + 1) + (2n_a + 1) = 2(l_a + m_a + n_a) + 3 = 2L_a + 3.
+\end{equation}
+Integrating against $\psi_b$ via Eq.~\eqref{eq:ovl_final} evaluates $T_{ab}$ directly from the
+precomputed $k = 0$ GLAD coefficients $q_\alpha^{(n_a, n_b)} \equiv q_{\alpha,ab}^{(n_a, n_b; k=0)}$
+(built with $l_a^{\max} = L_a + 2$):
+\begin{align}
+  \label{eq:kin_final}
+  T_{ab}
+  &= \sum_{\text{prim}} c_a c_b K_{ab} \left(\frac{\pi}{\gamma_{ab}}\right)^{3/2}
+     \Bigg[
+       \delta_a(2L_a + 3)\, q_x^{(l_a,l_b)} q_y^{(m_a,m_b)} q_z^{(n_a,n_b)} \nonumber\\
+  &\qquad
+       - 2\delta_a^2\Bigl(
+           q_x^{(l_a+2,l_b)} q_y^{(m_a,m_b)} q_z^{(n_a,n_b)}
+         + q_x^{(l_a,l_b)} q_y^{(m_a+2,m_b)} q_z^{(n_a,n_b)}
+         + q_x^{(l_a,l_b)} q_y^{(m_a,m_b)} q_z^{(n_a+2,n_b)}
+       \Bigr) \nonumber\\
+  &\qquad
+       - \frac{1}{2}\Bigl(
+           l_a(l_a-1)\, q_x^{(l_a-2,l_b)} q_y^{(m_a,m_b)} q_z^{(n_a,n_b)}
+         + m_a(m_a-1)\, q_x^{(l_a,l_b)} q_y^{(m_a-2,m_b)} q_z^{(n_a,n_b)} \nonumber\\
+  &\qquad\qquad\qquad
+         + n_a(n_a-1)\, q_x^{(l_a,l_b)} q_y^{(m_a,m_b)} q_z^{(n_a-2,n_b)}
+       \Bigr)
+     \Bigg],
+\end{align}
+where any term with $n_a - 2 < 0$ vanishes automatically because $n_a(n_a - 1) = 0$.
+
+\subsubsection{4. Nuclear Attraction Potential \texorpdfstring{$V_{ab}(\bm{R}_C)$}{Vab(RC)}}
+Applying the exact $\delta_2 \to \infty$ limits in Eqs.~\eqref{eq:lim_mu}--\eqref{eq:lim_pref} to
+Eq.~\eqref{eq:I00_final} gives the fundamental one-electron Coulomb integral with
+$\bm{s} = \bm{R}_{ab} - \bm{R}_C$:
+\begin{equation}
+  \label{eq:V00}
+  V_{00}(\bm{s})
+  = \int_{\mathbb{R}^3} \frac{e^{-\gamma_{ab}|\bm{r} - \bm{R}_{ab}|^2}}{|\bm{r} - \bm{R}_C|}\, d\bm{r}
+  = \frac{2\pi}{\gamma_{ab}}\, F_0(\gamma_{ab} s^2).
+\end{equation}
+Since $Q_{\alpha,cd} \equiv 1$, no ket convolution is needed ($\bar{q}_{\alpha,n} = q_{\alpha,ab; n}$).
+Applying GINTA to $Q_{x,ab}, Q_{y,ab}, Q_{z,ab}$ yields $H(D_s) = H_x(D_s)H_y(D_s)H_z(D_s) = \sum_{k=0}^N h_k D_s^k$,
+and contracting with $D_s^k F_0(\gamma_{ab} s^2) = (-2\gamma_{ab})^k F_k(\gamma_{ab} s^2)$ gives
+\begin{equation}
+  \label{eq:nuc_final}
+  V_{ab}(\bm{R}_C) = \left\langle a \left|\frac{1}{|\bm{r}-\bm{R}_C|}\right| b \right\rangle
+  = \sum_{\text{prim}} c_a c_b K_{ab}\, \frac{2\pi}{\gamma_{ab}}
+    \sum_{k=0}^{N} h_k\, (-2\gamma_{ab})^k F_k(\gamma_{ab} s^2).
+\end{equation}
+For a molecule with nuclei $\{Z_C, \bm{R}_C\}$, the nuclear-attraction Hamiltonian matrix is
+$\langle a | \hat{V}_{\mathrm{nuc}} | b \rangle = -\sum_C Z_C\, V_{ab}(\bm{R}_C)$
+(\texttt{gint\_1e\_nuc}).
+
+\paragraph{End-to-end hand calculation: $\langle p_x | r_C^{-1} | s \rangle$.}
+Let $a$ be a primitive $p_x$ orbital ($l_a = 1, m_a = n_a = 0$) and $b$ a primitive $s$ orbital
+($l_b = m_b = n_b = 0$) with $\gamma = \gamma_{ab}$ and $\bm{s} = \bm{R}_{ab} - \bm{R}_C$
+\leanbadge{GintFormal.nuc\_px\_s\_formula}:
+\begin{enumerate}
+  \item \emph{GLAD}:
+        \begin{equation*}
+          Q_x(t) = (X_{ab} - X_a) + \frac{1}{2\gamma}\, t,
+          \qquad Q_y(t) = 1,
+          \qquad Q_z(t) = 1.
+        \end{equation*}
+  \item \emph{GINTA} ($A_{0,0} = A_{1,0} = 1$):
+        \begin{equation*}
+          H_x(D_s) = (X_{ab} - X_a) + \frac{s_x}{2\gamma}\, D_s,
+          \qquad H_y(D_s) = 1,
+          \qquad H_z(D_s) = 1.
+        \end{equation*}
+  \item \emph{3D product}: $H(D_s) = H_x(D_s) H_y(D_s) H_z(D_s)$ has coefficients
+        $h_0 = X_{ab} - X_a$ and $h_1 = s_x / (2\gamma)$.
+  \item \emph{Boys contraction}: substituting $W_0 = F_0(\gamma s^2)$ and
+        $W_1 = -2\gamma F_1(\gamma s^2)$ and cancelling $2\gamma$:
+        \begin{align*}
+          \langle p_x | r_C^{-1} | s \rangle_{\mathrm{prim}}
+          &= c_a c_b K_{ab}\,\frac{2\pi}{\gamma}
+             \left[(X_{ab} - X_a)\,F_0(\gamma s^2) + \frac{s_x}{2\gamma}(-2\gamma)\,F_1(\gamma s^2)\right] \\
+          &= c_a c_b K_{ab}\,\frac{2\pi}{\gamma}
+             \Bigl[(X_{ab} - X_a)\,F_0(\gamma s^2) - (X_{ab} - X_C)\,F_1(\gamma s^2)\Bigr],
+        \end{align*}
+        reproducing the classic Obara--Saika / Szabo--Ostlund formula line for line.
+\end{enumerate}
+
+\subsubsection{5. Electric Field, Field Gradient (EFG), and Exact Poisson Identity}
+Because $\bm{s} = \bm{R}_{ab} - \bm{R}_C$, differentiating with respect to the field point $\bm{R}_C$
+satisfies $\partial/\partial R_{C,\alpha} = -\partial/\partial s_\alpha$. Applying
+$(\partial/\partial s_x)^{d_x}(\partial/\partial s_y)^{d_y}(\partial/\partial s_z)^{d_z}$ to
+Eq.~\eqref{eq:nuc_final} multiplies each 1D operator polynomial $Q_{\alpha,ab}(t)$ by
+$t^{d_\alpha}$ (right-shifting its coefficient array by $d_\alpha$ slots) \emph{before} invoking
+GINTA. The routine \texttt{gint\_1e\_pot\_deriv} evaluates
+\begin{equation}
+  V_{ab}^{(d_x, d_y, d_z)}(\bm{R}_C)
+  \equiv \frac{\partial^{d_x+d_y+d_z} V_{ab}(\bm{R}_C)}{\partial s_x^{d_x}\,\partial s_y^{d_y}\,\partial s_z^{d_z}}
+  = (-1)^{d_x+d_y+d_z} \frac{\partial^{d_x+d_y+d_z} V_{ab}(\bm{R}_C)}{\partial R_{C,x}^{d_x}\,\partial R_{C,y}^{d_y}\,\partial R_{C,z}^{d_z}}.
+\end{equation}
+In particular:
+\begin{itemize}
+  \item \textbf{Electric field} ($d_x + d_y + d_z = 1$, \texttt{gint\_1e\_efield}):
+        since $\bm{E}(\bm{R}_C) = -\nabla_{\bm{R}_C} V(\bm{R}_C) = +\nabla_{\bm{s}} V(\bm{R}_C)$,
+        the three components $(1,0,0), (0,1,0), (0,0,1)$ give
+        $\langle a | (R_{C,\alpha} - r_\alpha) / |\bm{r} - \bm{R}_C|^3 | b \rangle$ directly.
+  \item \textbf{Electric field gradient} ($d_x + d_y + d_z = 2$, \texttt{gint\_1e\_efg}):
+        since $(-1)^2 = +1$, the six components $(2,0,0), (1,1,0), (1,0,1), (0,2,0), (0,1,1), (0,0,2)$
+        give $+\partial^2 V_{ab}(\bm{R}_C) / (\partial R_{C,\alpha}\,\partial R_{C,\beta})$ directly.
+\end{itemize}
+
+\paragraph{Algebraic proof of the Poisson identity via GINTA and Boys recurrence.}
+For the fundamental integral $V_{00}(\bm{s}) = (2\pi/\gamma)\, F_0(\gamma s^2)$ with
+$T = \gamma(s_x^2 + s_y^2 + s_z^2)$, apply the $n = 2$ GINTA identity Eq.~\eqref{eq:ginta_power}
+($A_{2,0} = A_{2,1} = 1$) and Eq.~\eqref{eq:boys_Ds} along each axis $\alpha \in \{x, y, z\}$:
+\begin{equation}
+  \frac{\partial^2}{\partial s_\alpha^2} F_0(T)
+  = D_s F_0(T) + s_\alpha^2 D_s^2 F_0(T)
+  = (-2\gamma)\, F_1(T) + 4\gamma^2 s_\alpha^2\, F_2(T).
+\end{equation}
+Summing over $\alpha = x, y, z$, multiplying by $2\pi/\gamma$, and substituting the $k = 2$ Boys
+identity $3 F_1(T) = 2T F_2(T) + e^{-T}$ proves \leanbadge{GintFormal.poisson\_V00\_eq}:
+\begin{align}
+  \nabla_{\bm{R}_C}^2 V_{00}(\bm{s})
+  &= \frac{2\pi}{\gamma}\Bigl[3(-2\gamma) F_1(T) + 4\gamma^2 (s_x^2 + s_y^2 + s_z^2) F_2(T)\Bigr] \nonumber\\
+  &= 4\pi\Bigl[-3 F_1(T) + 2T F_2(T)\Bigr] \nonumber\\
+  &= 4\pi\bigl(-e^{-T}\bigr)
+   = -4\pi\, e^{-\gamma|\bm{R}_{ab} - \bm{R}_C|^2}.
+\end{align}
+Acting with $Q_{x,ab} Q_{y,ab} Q_{z,ab}$ on both sides extends this to arbitrary angular momentum,
+establishing the exact Poisson identity
+\begin{equation}
+  \nabla_{\bm{R}_C}^2 V_{ab}(\bm{R}_C)
+  = V_{ab}^{(2,0,0)}(\bm{R}_C) + V_{ab}^{(0,2,0)}(\bm{R}_C) + V_{ab}^{(0,0,2)}(\bm{R}_C)
+  = -4\pi\,\psi_a(\bm{R}_C)\psi_b(\bm{R}_C),
+\end{equation}
+used as a machine-precision self-consistency check in \texttt{libgint\_c}.
+
+% ============================================================================
+\section{Real Solid Harmonics and Angular Momentum Ordering}
+% ============================================================================
+
+For any angular momentum $l \ge 0$, the $2l+1$ unit-normalized real spherical harmonics
+$Y_{lm}(\hat{\bm{r}})$ are homogeneous polynomials of degree $l$ in $(x,y,z)$ divided by $r^l$:
+\begin{equation}
+  r^l Y_{lm}(\hat{\bm{r}}) = \sum_{n_x+n_y+n_z = l} C^{(l)}_{m;\,n_x,n_y,n_z}\, x^{n_x} y^{n_y} z^{n_z}.
+\end{equation}
+\texttt{libgint\_c} computes the transformation matrix $C^{(l)}$ analytically for arbitrary $l$
+(\texttt{gint\_c2s.c}) using the Racah/associated-Legendre polynomial expansion, with Condon--Shortley-free
+real solid harmonic phase conventions matching \texttt{libcint} and LeanFS \texttt{real\_harmonics.json}.
+Three row orderings are supported:
+\begin{itemize}
+  \item \texttt{GINT\_SPH\_LIBCINT}: $l=1$ in $(p_x, p_y, p_z)$ order; $l \ge 2$ in $m = -l, \dots, +l$.
+  \item \texttt{GINT\_SPH\_STD\_M}: strictly $m = -l, \dots, +l$ for all $l \ge 0$ (with $+m$ cosine, $-m$ sine).
+  \item \textbf{LeanFS order} (\texttt{gint\_sym\_c2s\_build}, \texttt{[LeanFS SE 24.1]}):
+        $m = 0,\, +1\,(1c),\, -1\,(1s),\, +2\,(2c),\, -2\,(2s), \dots$ ($l=1$ is $z, x, y$).
+\end{itemize}
+
+% ============================================================================
+\section{Generalized Model Core Potentials (MCP)}
+% ============================================================================
+
+Following Sakai, Miyoshi, Klobukowski, Huzinaga, and GAMESS-US, the Model Core Potential operator is
+\begin{equation}
+  V_{\mathrm{MCP}}(\bm{r}) = \sum_{C} \left[
+    -\frac{Z_{\mathrm{eff},C}}{r_C}
+    \left(1 + \sum_{k} A_{C,k}\, r_C^{n_{C,k}}\, e^{-\alpha_{C,k} r_C^2}\right)
+    + \sum_{c} B_{C,c} \sum_{m=-l_c}^{l_c} |\psi_{C,c,m}\rangle\langle\psi_{C,c,m}|
+  \right],
+\end{equation}
+where $r_C = |\bm{r} - \bm{R}_C|$, $Z_{\mathrm{eff},C} = Z_C - N_{\mathrm{core},C}$, and
+$B_{C,c} \approx -2\varepsilon_{C,c} > 0$ are level-shift parameters.
+
+\subsection{Three-Center Local Terms (Generalizing \texttt{FVALUM})}
+Each local potential term $\langle a | r_C^{n-1} e^{-\alpha r_C^2} | b \rangle$ ($n \ge 0$) combines
+the primitive overlap Gaussian $e^{-\gamma_{ab}|\bm{r}-\bm{R}_{ab}|^2}$ with the potential Gaussian
+$e^{-\alpha |\bm{r}-\bm{R}_C|^2}$ by a second application of the 3D Gaussian product theorem
+\leanbadge{GintFormal.mcp\_three\_center\_gaussian}:
+\begin{equation}
+  e^{-\gamma_{ab}|\bm{r}-\bm{R}_{ab}|^2}\, e^{-\alpha|\bm{r}-\bm{R}_C|^2}
+  = K_3\, e^{-\gamma_3|\bm{r}-\bm{P}_3|^2},
+\end{equation}
+with parameters
+\begin{equation}
+  \gamma_3 = \gamma_{ab} + \alpha, \qquad
+  \bm{P}_3 = \frac{\gamma_{ab}\bm{R}_{ab} + \alpha\bm{R}_C}{\gamma_3}, \qquad
+  K_3 = \exp\!\left(-\frac{\gamma_{ab}\alpha}{\gamma_3}|\bm{R}_{ab} - \bm{R}_C|^2\right).
+\end{equation}
+Writing $r_C^{n-1}$ as $r_C^{2m}$ (for odd $n = 2m+1$) or $r_C^{2m}/r_C$ (for even $n = 2m$) and
+expanding $r_C^{2m} = [(x-X_C)^2 + (y-Y_C)^2 + (z-Z_C)^2]^m$ by multinomial expansion:
+\begin{itemize}
+  \item \textbf{Odd $n = 2m+1$} ($n=1$ gives $e^{-\alpha r_C^2}$, $n=3$ gives $r_C^2 e^{-\alpha r_C^2}$):
+        evaluated analytically by applying $2p_\alpha$ GLAD steps at center $\bm{P}_3$ and taking
+        the $k=0$ overlap moment $(\pi/\gamma_3)^{3/2} q_{x}^{(0)} q_{y}^{(0)} q_{z}^{(0)}$.
+  \item \textbf{Even $n = 2m$} ($n=0$ gives $r_C^{-1} e^{-\alpha r_C^2}$, $n=2$ gives $r_C e^{-\alpha r_C^2}$):
+        evaluated via Sasaki GINTA with $\bm{s} = \bm{P}_3 - \bm{R}_C$ and Boys argument $\gamma_3 s^2$.
+\end{itemize}
+This generalizes the legacy \texttt{FVALUM} subroutine (which was limited to $n=0,1$) to arbitrary
+non-negative integers $n$.
+
+\subsection{Spherical-Harmonic Core Projector}
+Each core orbital $\psi_{C,c,m}(\bm{r}) = R_{C,c}(r_C)\, Y_{l_c m}(\hat{\bm{r}}_C)$ is constructed
+by radial-normalizing the contracted core primitives and transforming to the $2l_c + 1$ pure real
+spherical harmonics. Computing the valence--core overlap matrices $S_{a; c,m} = \langle a | \psi_{C,c,m} \rangle$
+via the core overlap engine yields
+\begin{equation}
+  P_{ab} \equiv \langle a | V_{\mathrm{proj},C} | b \rangle
+  = \sum_{c} B_{C,c} \sum_{m=-l_c}^{l_c} S_{a; c,m}\, S_{b; c,m},
+\end{equation}
+which is mathematically identical to GAMESS-US \texttt{MCPPRO}'s Cartesian $d$ and $f$ spherical-contaminant
+subtraction formulas, and extends seamlessly to arbitrary core angular momentum $l_c$.
+Clearly $P_{ab} = P_{ba}$ \leanbadge{GintFormal.mcpProjector\_symm}, and for any AO coefficient
+vector $v$ with $B_{C,c} \ge 0$, reordering the finite sums yields
+\leanbadge{GintFormal.mcpProjector\_psd}:
+\begin{equation}
+  \sum_{a,b} v_a P_{ab} v_b
+  = \sum_{c} B_{C,c} \sum_{m=-l_c}^{l_c} \left(\sum_{a} v_a S_{a; c,m}\right)^2
+  \ge 0,
+\end{equation}
+guaranteeing that the core projector is positive semidefinite and prevents variational collapse into
+core states.
+
+% ============================================================================
+\section{Spatial Symmetry and Schur-Reduced Integrals}
+% ============================================================================
+
+The symmetry layer (\texttt{gint\_sym.h}) implements the conventions of LeanFS
+\texttt{SHELL\_ENGINE.md} (\texttt{[SE]}, formally verified in \texttt{LeanFS/OrbShell.lean} and
+\texttt{LeanFS/OrbSum.lean}) verbatim without re-deriving phases or ordering.
+
+\subsection{Supported Groups}
+\begin{itemize}
+  \item \textbf{Linear groups ($C_{\infty v}, D_{\infty h}$):} Closed-form couplings for arbitrary
+        $\Lambda = 0, 1, 2, \dots$ (\texttt{[SE 11]}), never truncated.
+  \item \textbf{35 real, multiplicity-free finite point groups:}
+        $C_1, C_s, C_i, C_2, C_{2v}, C_{2h}, D_2, D_{2h}$,
+        $C_{nv}, D_n, D_{nh}, D_{nd}$ ($n=3..8$, excluding $D_{8d}$, plus $D_{2d}$),
+        and cubic $T_d, O, O_h$, loaded from LeanFS \texttt{shell-contract 1.46} tables
+        (with $G \times C_i$ parity expansion verified against SHA-256). Groups with multiplicity
+        ($I, I_h$) or complex irreps ($C_3..C_6, S_4..S_8, T, T_h$) are explicitly rejected.
+\end{itemize}
+
+\subsection{Symmetry Shells as Intertwiners}
+Let $G$ act on the spherical AO space (in LeanFS order \texttt{[SE 24.1]}) via orthogonal
+matrices $\rho(s)$ ($s \in G$) permuting equivalent atomic shells and rotating solid harmonics
+by $R^{(l)}(A_s)$. A symmetry shell $a$ of irrep $\gamma_a$ (dimension $[\gamma_a]$) is an
+$N_{\mathrm{AO}} \times [\gamma_a]$ matrix $F_a$ satisfying the intertwiner condition \texttt{[SE 16.1]}:
+\begin{equation}
+  \rho(s)\, F_a = F_a\, \tau_{\gamma_a}(s) \qquad (\forall s \in G).
+\end{equation}
+For finite point groups, symmetry shells are found per orbit of equivalent atomic shells as the
+nullspace of
+\begin{equation}
+  K_\gamma = \frac{1}{|G|} \sum_{s\in G} M_{s,\gamma}^T M_{s,\gamma},
+  \qquad
+  M_{s,\gamma} = \rho_{\mathrm{orb}}(s) \otimes I_{[\gamma]} - I_{n_{\mathrm{orb}}} \otimes \tau_\gamma(s)^T,
+\end{equation}
+and orthonormalized with respect to the shell metric
+\begin{equation}
+  m_{ab} = \frac{1}{[\gamma]}\operatorname{tr}(F_a^T S F_b)
+  \qquad \text{\texttt{[SE 16.3--16.4]}}.
+\end{equation}
+For $C_{\infty v}$, each atomic basis shell of angular momentum $l$ splits directly into local
+symmetry shells $\Lambda = 0, 1, \dots, l$ \texttt{[SE 17.6(a),(b)]}; for $D_{\infty h}$,
+inversion-paired centers form $g/u$ linear combinations with factor $1/\sqrt{2}$ \texttt{[SE 17.6(c)]}.
+
+\subsection{Schur-Reduced 1e and 2e Integrals}
+By Schur's lemma and the orthogonality of the real Clebsch--Gordan coupling tensors
+$B^{(\gamma_a\gamma_b \to \kappa)}_{ij,q}$ \texttt{[SE 1, 5]}:
+\begin{align}
+  \langle F_{a,i} | \hat{h} | F_{d,l} \rangle
+  &= h(a,d)\,\delta_{\gamma_a \gamma_d}\,\delta_{il},
+  \qquad h(a,d) = \frac{1}{[\gamma_a]}\operatorname{tr}(F_a^T H_{\mathrm{AO}} F_d), \\
+  \langle F_{a,i} F_{b,j} | F_{c,k} F_{d,l} \rangle
+  &= \sum_{\kappa \in (\gamma_a\otimes\gamma_b)\cap(\gamma_c\otimes\gamma_d)}
+     X^\kappa(ab;cd) \sum_{q=1}^{[\kappa]}
+     B^{(\gamma_a\gamma_b\to\kappa)}_{ij,q}\, B^{(\gamma_c\gamma_d\to\kappa)}_{kl,q},
+\end{align}
+with inverse projection
+\begin{equation}
+  X^\kappa(ab;cd) = \frac{1}{[\kappa]} \sum_{i,j,k,l,q}
+    B^{(\gamma_a\gamma_b\to\kappa)}_{ij,q}\, B^{(\gamma_c\gamma_d\to\kappa)}_{kl,q}\,
+    (F_{a,i} F_{b,j} | F_{c,k} F_{d,l}),
+\end{equation}
+satisfying the exchange sign $X^\kappa(ba;cd) = s(\gamma_a,\gamma_b,\kappa)\, X^\kappa(ab;cd)$.
+Under any symmetry-preserving orbital rotation $F'_a = \sum_\mu C_{\mu a} F_\mu$ (block-diagonal
+by irrep), the reduced integrals transform strictly by shell labels without coupling tensors
+\texttt{[SE 16.5]}:
+\begin{equation}
+  h'(a,d) = \sum_{\mu,\nu} C_{\mu a} C_{\nu d}\, h(\mu,\nu), \qquad
+  X'^\kappa(ab;cd) = \sum_{\mu,\nu,\lambda,\sigma}
+    C_{\mu a} C_{\nu b} C_{\lambda c} C_{\sigma d}\, X^\kappa(\mu\nu;\lambda\sigma).
+\end{equation}
+
+\subsection{Orbit Skeletons, Group Averaging, and Linear 1-Component Reduction}
+Let $W$ be the 8-fold ERI permutation group on shell quartets $Q = (P_1, P_2, P_3, P_4)$ (or the
+2-fold transpose group on pairs). Under the joint action of $G \times W$, evaluating only one
+canonical representative $Q_0$ per orbit with weight \texttt{[SE 17.1]}
+\begin{equation}
+  w(Q_0) = \frac{|(G \times W)\cdot Q_0|}{|W \cdot Q_0|}
+\end{equation}
+produces exact reduced integrals $X^\kappa(ab;cd)$ directly upon contraction with $F$, and exact
+Coulomb and exchange matrices $J, K$ after applying the group average \texttt{[SE 17.3]}:
+\begin{equation}
+  M \longleftarrow \frac{1}{|G|} \sum_{s \in G} \rho(s)^T M \rho(s).
+\end{equation}
+For $C_{\infty v}$ (where every symmetry shell is local to a single atomic basis shell), evaluating
+only the first component $i = 0$ of the first shell $a$ recovers $X^\kappa(ab;cd)$ exactly via
+\texttt{[SE 17.7]}:
+\begin{equation}
+  X^\kappa(ab;cd) = \frac{[\gamma_a]}{[\kappa]} \sum_{j,k,l,q}
+    B^{(\gamma_a\gamma_b\to\kappa)}_{0j,q}\, B^{(\gamma_c\gamma_d\to\kappa)}_{kl,q}\,
+    (F_{a,0} F_{b,j} | F_{c,k} F_{d,l}).
+\end{equation}
+
+% ============================================================================
+\section{Lean~4 Kernel Verification Summary (\texttt{GintFormal})}
+% ============================================================================
+
+The entire analytical formulation of Sections~2, 3, 4, and~6 has been machine-checked in Lean~4
+(\texttt{leanprover/lean4:v4.36.0} + Mathlib) in the standalone project
+\texttt{gint\_lean/} (root module \texttt{GintFormal.lean}). All 67 theorems compile with zero
+errors, zero warnings, and zero \texttt{sorry}. Running \texttt{\#print axioms} via
+\texttt{GintFormal/Audit.lean} confirms that every principal theorem depends exclusively on the
+three standard axioms \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}.
+
+\begin{table}[ht]
+\centering\small
+\caption{Summary of Lean~4 formally verified modules in \texttt{gint\_lean/GintFormal/}.}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+Module & Section & Principal Verified Theorems (Zero \texttt{sorry}) \\
+\midrule
+\texttt{GaussianProduct.lean} & Sec.~2 & \texttt{gaussian\_exponent\_complete\_square}, \texttt{gaussian\_product\_1d}, \texttt{gaussian\_product\_3d}, \texttt{integral\_gaussian\_shifted} \\
+\texttt{Glad.lean} & Sec.~3.1 & \texttt{mul\_x\_sub\_A\_gauss1d}, \texttt{iteratedDeriv\_gauss1d\_X\_eq\_neg\_x}, \texttt{iteratedDeriv\_linear\_mul}, \texttt{gladStep\_sound}, \texttt{gladPoly\_sound}, \texttt{glad\_deg2\_example} \\
+\texttt{Convolution.lean} & Sec.~3.2 & \texttt{iteratedDeriv\_comp\_sub\_const}, \texttt{fiab\_convolution\_sound} \\
+\texttt{Ginta.lean} & Sec.~3.3 & \texttt{sasakiA\_closed\_form}, \texttt{sasakiA\_diag\_doubleFactorial}, \texttt{ginta\_power\_1d}, \texttt{ginta\_at\_zero\_even/odd}, \texttt{gintaH\_sound}, \texttt{ginta\_3d\_factorization} \\
+\texttt{Boys.lean} & Sec.~3.4 & \texttt{boys\_zero}, \texttt{hasDerivAt\_boys}, \texttt{iteratedDeriv\_boys}, \texttt{boys\_Ds\_action}, \texttt{boys\_recurrence}, \texttt{boys\_downward}, \texttt{boys\_upward} \\
+\texttt{Integrals.lean} & Sec.~4 & \texttt{inv\_eq\_laplace\_gaussian}, \texttt{double\_gaussian\_1d}, \texttt{boys\_laplace\_substitution}, \texttt{fundamental\_I00\_eq}, \texttt{contact\_prefactor\_eq}, \texttt{contact\_Ds\_action}, \texttt{limit\_mu\_delta2\_inf}, \texttt{limit\_pref\_delta2\_inf}, \texttt{overlap\_1d\_deriv\_kill}, \texttt{overlap\_1d\_eq\_q0}, \texttt{kinetic\_1d\_deriv2}, \texttt{nuc\_px\_s\_formula}, \texttt{poisson\_V00\_eq} \\
+\texttt{Mcp.lean} & Sec.~6 & \texttt{mcp\_three\_center\_gaussian}, \texttt{mcpProjector\_symm}, \texttt{mcpProjector\_psd} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

@@ -1,0 +1,55 @@
+SymGINT (libsymgint) — Formally Verified Molecular Integral Library for Linear and High-Symmetry Molecules
+Copyright (c) 2026 Hiroaki Honda and Takeshi Noro
+
+========================================================================
+Multi-Component License & Attribution Summary
+========================================================================
+
+1. Software Source Code, Bindings, Tools, Tests, and Lean 4 Formal Proofs
+   Paths: include/, src/, bindings/, tools/, tests/, formal/, Makefile
+   License: Apache License, Version 2.0 (see ./LICENSE)
+
+   Includes the C11 implementation of F. Sasaki's (1973) GINT Gaussian
+   integral formulation, pure-Sasaki 1D GINTA sum-factorization J-engine,
+   generalized Model Core Potential (MCP) engine, Schur-block symmetry
+   engine, multi-language FFI bindings (C, Fortran 77/90, Python, Ruby,
+   Julia), and the Lean 4 + Mathlib formal verification suite
+   (`formal/GintFormal/`, 78 theorems, 0 sorry).
+
+2. Point-Group Symmetry Tables
+   Paths: tables/*.gsym, tables/CONTRACT
+   License: Apache License, Version 2.0 (see tables/LICENSE_LeanFS)
+   Attribution:
+     Converted from LeanFS (`shell-contract 1.46`,
+     https://github.com/emol-project/leanfs, DOI: 10.5281/zenodo.24706827).
+     Reference algebraic kernel `hexpr_shell` copyright notice:
+     Copyright (c) 2026 H. Honda, T. Noro (MIT License, see tables/LICENSE_hexpr).
+
+3. Optional Basis Set Parameter Files
+   Paths: tables/basis/*.gbas, tables/basis/INDEX
+   License: CC0 1.0 Universal / MolSSI Basis Set Exchange Terms of Use
+            (see tables/basis/LICENSE_BASIS_DATA.md)
+   Attribution:
+     - STO-3G (H, C, N, O): Hehre, Stewart, Pople (1969) via Basis Set Exchange.
+     - Official Sapporo basis sets (populated directly from the Basis Set
+       Exchange via `tools/fetch_bse_sapporo.py` or `tools/fetch_all_sapporo_24.sh`):
+       T. Noro, M. Sekiya, T. Koga et al. (Theor. Chem. Acc. 131, 1124 (2012);
+       132, 1363 (2013)). Distributed exclusively from the Basis Set Exchange
+       (https://www.basissetexchange.org/) with the authors' permission.
+     - These data files are optional and separable from the software.
+       Users who do not use `tables/basis/` are subject solely to the
+       Apache-2.0 license of SymGINT.
+
+4. Documentation and Technical Note
+   Paths: docs/*
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+            https://creativecommons.org/licenses/by/4.0/
+
+5. Third-Party Proprietary Data Exclusion
+   This distribution contains ZERO parameter tables or source code from
+   GAMESS-US or any other proprietary quantum chemistry package.
+   `tables/mcp/DEMO-MCP.gmcp` and `src/gint_mcp_table.c` contain only a
+   synthetic, non-physical unit-test entry (`DEMO-MCP-C`).
+   Optional converter scripts (`tools/gms_basis2gbas.py`, `tools/gms_mcp2c.py`)
+   contain no GAMESS-US data and are provided solely for users who hold
+   their own local GAMESS-US license and wish to import local tables.

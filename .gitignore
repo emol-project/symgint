@@ -1,0 +1,35 @@
+# Build artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.mod
+tests/test_gint_c
+tests/test_sym
+tests/test_basis_db
+tests/test_f77
+tests/test_f90
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Lean 4 build cache
+formal/.lake/
+
+# LaTeX build intermediates
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+docs/*.fls
+docs/*.fdb_latexmk
+docs/*.synctex.gz
+docs/*.bbl
+docs/*.blg
+
+# OS / Editor files
+.DS_Store
+*~
+*.swp

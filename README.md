@@ -2,7 +2,7 @@
 
 **Formally Verified Molecular Integrals for Linear and High-Symmetry Molecules**
 
-`SymGINT` (installed as `libsymgint.so` / `libsymgint.a`) is a self-contained, zero-dependency molecular integral library implementing **Fukashi Sasaki's (1973) GINT** (Gaussian Integral) formulation, with **machine-checked Lean 4 + Mathlib formal proofs** of its mathematical core (`formal/GintFormal/`, 78 theorems across 8 modules, `0 sorry`, standard Lean axioms only) and exact spatial symmetry reduction for linear molecules and high-symmetry point groups.
+`SymGINT` (installed as `libsymgint.so` / `libsymgint.a`) is a self-contained, zero-dependency molecular integral library based on **Fukashi Sasaki's GINT** (Gaussian Integral) formulation, together with **machine-checked Lean 4 + Mathlib formal proofs** of its mathematical core (`formal/GintFormal/`, 78 theorems across 8 modules, `0 sorry`, standard Lean axioms only) and exact spatial symmetry reduction for linear molecules and high-symmetry point groups.
 
 ### Highlights
 
@@ -10,6 +10,10 @@
 2. **Formally Verified Mathematical Core (`formal/`)**: 78 theorems in Lean 4 (`v4.36.0`) + Mathlib verifying the Gaussian product theorem, `GLAD` expansion, 1D convolution, `GINTA` radial contraction, Boys function recurrences, 1e/2e Coulomb and contact $\delta(\bm{r}_{12})$ integrals, generalized Model Core Potentials (MCP), and a pure-Sasaki 1D `GINTA` sum-factorization Coulomb J-engine (`gint_mol_jengine` / `gint_ffi_jengine`).
 3. **Pure C11, Zero Mutable Core Globals, Arbitrary $L$, Generalized MCP**: Zero mandatory external dependencies beyond `-lm` (optional LAPACK/BLAS via `USE_LAPACK=1`), arbitrary angular momentum $L$, arbitrary MCP radial powers $n_k \ge 0$, and spherical core projectors.
 4. **Multi-Language Bindings**: Native **C11**, **Fortran 77** (`gint_*_`), **Fortran 90+** (`gint_mod`), **Python** (`ctypes`), **Ruby** (`fiddle`), and **Julia** (`ccall`), including `jengine` across all six languages.
+
+### Historical Origin
+
+The core idea of Sasaki's `GINT` formulation dates back to **1973**, as documented in Prof. Emeritus Fukashi Sasaki's original Japanese handwritten note ([`docs/Note_Sasaki_GINT_formulation.pdf`](docs/Note_Sasaki_GINT_formulation.pdf)). The date **`48. 11. 27`** written at the top of the note follows the Japanese *Showa* era calendar (*Showa 1* = 1926, so *Showa 48* = 1973, i.e., **November 27, 1973**). Alongside this dated note, his Japanese handwritten lecture note ([`docs/Note_Sasaki_GINT_lecture_note.pdf`](docs/Note_Sasaki_GINT_lecture_note.pdf)) and English `Program GINT` manual ([`docs/Note_Sasaki_GINT_manual.pdf`](docs/Note_Sasaki_GINT_manual.pdf)) are archived in `docs/` with the author's permission.
 
 ---
 
@@ -59,19 +63,23 @@ python3 tools/bse2gbas.py path/to/basis.json tables/basis/MyBasis.gbas --index t
 | `adapters/emol/` | Optional legacy singleton adapter for EMOL integration (excluded from `libsymgint`) | Apache-2.0 |
 | `bindings/` | Fortran 90 (`gint_mod.f90`), Python (`gint.py`), Ruby (`gint.rb`), Julia (`Gint.jl`) | Apache-2.0 |
 | `formal/` | Lean 4 (`v4.36.0`) + Mathlib formalization (`GintFormal`, 78 theorems, 0 `sorry`) | Apache-2.0 |
-| `tools/` | `bse2gbas.py`, `fetch_bse_sapporo.py`, `fetch_all_sapporo_24.sh`, `lf2gintsym.py`, `gms_*.py` | Apache-2.0 |
+| `tools/` | `gint_codegen_sp.py`, `bse2gbas.py`, `fetch_bse_sapporo.py`, `fetch_all_sapporo_24.sh`, `lf2gintsym.py`, `gms_*.py` | Apache-2.0 |
 | `tests/` | C11, symmetry, basis/MCP DB, J-engine, Fortran 77/90, Python, Ruby, and Julia tests | Apache-2.0 |
 | `tables/*.gsym` | 35 point-group tables converted from [LeanFS](https://github.com/emol-project/leanfs) (`shell-contract 1.46`) | Apache-2.0 (see `NOTICE`) |
 | `tables/basis/` | Optional public basis set tables (`STO-3G`, Sapporo via BSE) | CC0 1.0 / BSE terms (separable) |
-| `docs/` | Step-by-step formulation, GINT vs. MD comparison, and API Manual (English) | CC BY 4.0 |
+| `docs/` | Formulation, GINT vs. MD comparison, symbolic codegen note, API Manual, and Sasaki's archived notes | CC BY 4.0 |
 
 ---
 
 ## Documentation (`docs/`)
 
 - **`docs/gint_formulation.pdf`**: Full textbook-level derivation of Sasaki's GINT formulation.
-- **`docs/gint_vs_md.pdf`**: Detailed mathematical and algorithmic comparison of Sasaki GINT (1973) and McMurchie–Davidson (1978).
+- **`docs/gint_vs_md.pdf`**: Detailed mathematical and algorithmic comparison of Sasaki's GINT and McMurchie–Davidson methods.
 - **`docs/gint_manual.pdf`**: Standalone API reference and language bindings manual.
+- **`docs/gint_codegen.pdf`**: Analysis of Sasaki's REDUCE 2 symbolic code generator (`Note_Sasaki_GINT_lecture_note.pdf`, p. 9) and documentation of its modern Python/SymPy counterpart [`tools/gint_codegen_sp.py`](tools/gint_codegen_sp.py) (reproducing all 100 $(s,p)$-pair Fortran expressions verbatim and generating CSE-optimized C11 code, verified to $2.5 \times 10^{-15}$).
+- **`docs/Note_Sasaki_GINT_formulation.pdf`** (1 page): Original Japanese handwritten GINT formulation essence (*"GTO no tame no sekibun puroguramu"*, dated `48. 11. 27` = Showa 48, November 27, 1973) by Prof. Emeritus Fukashi Sasaki, archived with the author's permission for historical and academic reference.
+- **`docs/Note_Sasaki_GINT_lecture_note.pdf`** (9 pages): Japanese handwritten lecture note (*"Genshi-Bunshi no Hikeikenteki Keisan"*) by Prof. Emeritus Fukashi Sasaki containing the full step-by-step derivation of `GLAD`, `GINTA`, the $A_{n,p}$ recurrence table, the $H_x H_y H_z$ algorithm, and REDUCE-based Fortran code generation (a third-party textbook excerpt on the right half of p. 5 has been masked; archived with the author's permission).
+- **`docs/Note_Sasaki_GINT_manual.pdf`** (9 pages): Original English typewritten `Program GINT` manual and driver flowchart by Prof. Emeritus Fukashi Sasaki (archived with the author's permission).
 
 ## Verifying the Lean 4 Formal Proofs (`formal/`)
 

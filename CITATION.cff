@@ -2,8 +2,9 @@ cff-version: 1.2.0
 message: "If you use SymGINT, its Lean 4 formalization, or the accompanying Technical Note, please cite this work."
 title: "SymGINT: Formally Verified Molecular Integrals for Linear and High-Symmetry Molecules"
 type: software
-version: "1.0.0"
+version: "1.0.1"
 date-released: "2026-12-20"
+doi: "10.5281/zenodo.25425324"
 license: Apache-2.0
 repository-code: "https://github.com/emol-project/symgint"
 url: "https://github.com/emol-project/symgint"
@@ -32,7 +33,7 @@ references:
     authors:
       - family-names: "Sasaki"
         given-names: "Fukashi"
-    journal: "Technical Report, Department of Chemistry, Faculty of Science, Hokkaido University"
+    journal: "Handwritten Technical Note dated November 27, 1973 (Showa 48), Department of Chemistry, Faculty of Science, Hokkaido University (archived in docs/Note_Sasaki_GINT_formulation.pdf, docs/Note_Sasaki_GINT_lecture_note.pdf, and docs/Note_Sasaki_GINT_manual.pdf)"
     year: 1973
   - type: article
     title: "One- and two-electron integrals over Cartesian Gaussian functions"

@@ -9,7 +9,7 @@
 \sloppy
 \hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,citecolor=blue!60!black}
 
-\title{\textbf{Sasaki's GINT Method (1973) vs.\ the McMurchie--Davidson Method (1978)}\\
+\title{\textbf{Sasaki's GINT Method vs.\ the McMurchie--Davidson Method}\\
 \large Exact Algebraic Relationship, Complexity Comparison, and Practical Trade-Offs}
 \author{Companion Technical Note to \texttt{SymGINT} and \texttt{GintFormal}}
 \date{\today}
@@ -20,8 +20,8 @@
 \bigskip
 
 \begin{abstract}
-F.~Sasaki's GINT differential-operator formulation (1973) and the McMurchie--Davidson (MD)
-algorithm (1978) both expand Cartesian Gaussian overlap distributions in center derivatives
+F.~Sasaki's GINT differential-operator formulation and the McMurchie--Davidson (MD)
+algorithm both expand Cartesian Gaussian overlap distributions in center derivatives
 (Hermite Gaussians). This note proves
 explicitly that \textbf{Stage~1} (the 1D Gaussian-product expansion into center derivatives /
 Hermite Gaussians) is \emph{100\% algebraically identical} in both methods, derives the MD
@@ -39,13 +39,13 @@ The short answer is \textbf{no single method dominates in every regime}, althoug
 \emph{general 3D, high-angular-momentum, large-scale SCF production codes}, the
 McMurchie--Davidson (MD) organization has decisive structural advantages:
 \begin{itemize}
-  \item \textbf{Where MD (1978) clearly wins:}
+  \item \textbf{Where MD clearly wins:}
         general 3D high-$L$ shell quartets ($L \ge 2$ with $s_x, s_y, s_z \neq 0$),
         bra/ket decoupling without per-pair convolution, direct density-matrix contraction
         (the \emph{J-engine}), and numerical dynamic range at extreme $L \ge 12$.
-  \item \textbf{Where Sasaki's GINT (1973) matches or outperforms MD:}
+  \item \textbf{Where Sasaki's GINT matches or outperforms MD:}
         minimal auxiliary memory ($\mathcal{O}(N)$ 1D registers vs.\ $\mathcal{O}(N^3)$ 3D
-        pyramid---critical both on 1973 mainframes and in modern register-constrained kernels),
+        pyramid---critical both on legacy mainframes and in modern register-constrained kernels),
         native parity/degree halving for linear and mirror-symmetric molecules ($s_\alpha = 0$),
         arbitrary-order one-electron property derivatives (electric field, EFG, multipoles,
         generalized MCP local terms), and extraordinary algebraic modularity (four decoupled 1D
@@ -70,7 +70,7 @@ By the Gaussian product theorem, the 1D overlap charge distribution is proportio
   (x - X_a)^{l_a} (x - X_b)^{l_b}\, e^{-\gamma (x - X)^2}.
 \end{equation}
 
-\subsection{Sasaki's GINT Representation (1973)}
+\subsection{Sasaki's GINT Representation}
 Sasaki expands this distribution in center derivatives $\partial^t / \partial X^t$ acting on the
 primitive $s$-type Gaussian:
 \begin{equation}
@@ -88,7 +88,7 @@ Multiplying by $(x - X_a)$ produces the three-term GLAD recurrence (\texttt{FIAD
 with $q_0^{(0,0)} = 1$ and $q_t^{(l_a, l_b)} = 0$ outside $0 \le t \le l_a + l_b$
 (and identically with $X - X_b$ when incrementing $l_b$).
 
-\subsection{McMurchie--Davidson Representation (1978)}
+\subsection{McMurchie--Davidson Representation}
 McMurchie and Davidson define the \emph{Hermite Gaussian functions}
 \begin{equation}
   \Lambda_t(x; X, \gamma) \equiv \frac{\partial^t}{\partial X^t} e^{-\gamma (x - X)^2}
@@ -224,11 +224,11 @@ is $n_c(L)^4 = \mathcal{O}(L^8)$.
 
 \begin{table}[ht]
 \centering\small
-\caption{Head-to-head comparison of Sasaki's GINT (1973) and McMurchie--Davidson (1978).}
+\caption{Head-to-head comparison of Sasaki's GINT and McMurchie--Davidson methods.}
 \label{tab:cmp_summary}
 \begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
 \toprule
-Criterion & Sasaki GINT (1973 / \texttt{libgint\_c}) & McMurchie--Davidson (1978) \\
+Criterion & Sasaki GINT (\texttt{SymGINT}) & McMurchie--Davidson (MD) \\
 \midrule
 \textbf{Stage 1 (1D $E$-table)} &
 GLAD recurrence (\texttt{FIAD}): $q_t^{(l_a, l_b)}$. &
@@ -288,18 +288,18 @@ In a general 3D $(gg|gg)$ shell quartet (50,625 Cartesian quartets), the MD pyra
 FLOPs), contracting the ket Hermite indices $(\tau,\nu,\phi)$ can be performed \emph{once} for all
 bra components $(t,u,v)$, and even factored along $z$, then $y$, then $x$. In pure Sasaki GINT,
 even when the 1D $H_\alpha$ tables are shared across all Cartesian components (as in
-\texttt{libgint\_c}'s \texttt{gint\_2e.c}, which performs only $3 \times 5^4 = 1{,}875$ 1D GINTA
+\texttt{SymGINT}'s \texttt{gint\_2e.c}, which performs only $3 \times 5^4 = 1{,}875$ 1D GINTA
 transforms instead of $50{,}625$), the final step still multiplies $H_x H_y$ and contracts with
 $H_z \cdot W$ for each Cartesian quartet. For $L \le 1$ ($(ss|ss)$--$(pp|pp)$), the difference is
 negligible; for general 3D $L \ge 3$ ($(ff|ff)$, $(gg|gg)$), MD's factored contraction and
 J-engine clearly win in FLOPs.
 
-\paragraph{Why Sasaki GINT remains competitive and elegant for \texttt{libgint\_c}.}
+\paragraph{Why Sasaki GINT remains competitive and elegant for \texttt{SymGINT}.}
 \begin{enumerate}
   \item \textbf{Linear molecules ($C_{\infty v}, D_{\infty h}$):}
         With $s_x = s_y = 0$, every axis polynomial $H_x, H_y$ drops to half degree (at most
         $2L + 1$ terms instead of $4L + 1$) and vanishes identically for half of all parity
-        combinations. Combined with \texttt{libgint\_c}'s 1-component $C_{\infty v}$ Schur
+        combinations. Combined with \texttt{SymGINT}'s 1-component $C_{\infty v}$ Schur
         reduction (\texttt{[SE 17.7]}), the total work drops dramatically.
   \item \textbf{High-symmetry point groups:}
         With LeanFS $G \times W$ orbit skeletons (\texttt{[SE 17.1]}), only $1/68$ of quartets
@@ -334,12 +334,12 @@ Algorithm & Year & Primary Strength \\
 \end{table}
 
 \paragraph{Practical takeaway.}
-Mathematically, Sasaki's GINT (1973) and McMurchie--Davidson (1978) share the same Stage~1
+Mathematically, Sasaki's GINT and McMurchie--Davidson share the same Stage~1
 differential-operator expansion, while differing in Stage~2: MD organizes the Coulomb contraction
 around the shared 3D recursive table $R_{T,U,V}^{(m)}$ (unlocking bra/ket separation and the
 J-engine for general 3D high-$L$ ERIs), whereas Sasaki's 1D GINTA polynomial organization
 remains extraordinarily clean, memory-lean, exact for arbitrary $L$, naturally tailored to
 linear/symmetric molecules and one-electron/MCP integrals, and ideally suited to a compact,
-formally verified C11 library such as \texttt{libgint\_c}.
+formally verified C11 library such as \texttt{SymGINT}.
 
 \end{document}

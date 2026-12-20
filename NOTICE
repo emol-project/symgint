@@ -9,7 +9,7 @@ Multi-Component License & Attribution Summary
    Paths: include/, src/, bindings/, tools/, tests/, formal/, Makefile
    License: Apache License, Version 2.0 (see ./LICENSE)
 
-   Includes the C11 implementation of F. Sasaki's (1973) GINT Gaussian
+   Includes the C11 implementation of F. Sasaki's GINT Gaussian
    integral formulation, pure-Sasaki 1D GINTA sum-factorization J-engine,
    generalized Model Core Potential (MCP) engine, Schur-block symmetry
    engine, multi-language FFI bindings (C, Fortran 77/90, Python, Ruby,
@@ -41,9 +41,24 @@ Multi-Component License & Attribution Summary
        Apache-2.0 license of SymGINT.
 
 4. Documentation and Technical Note
-   Paths: docs/*
+   Paths: docs/gint_*.tex, docs/gint_*.pdf
    License: Creative Commons Attribution 4.0 International (CC BY 4.0)
             https://creativecommons.org/licenses/by/4.0/
+
+   Historical Primary Source Archive:
+   Paths: docs/Note_Sasaki_GINT_formulation.pdf,
+          docs/Note_Sasaki_GINT_lecture_note.pdf,
+          docs/Note_Sasaki_GINT_manual.pdf
+   Attribution:
+     Original handwritten GINT formulation note (dated November 27, 1973 /
+     Showa 48, Note_Sasaki_GINT_formulation.pdf), handwritten GINT lecture
+     note with step-by-step derivation and REDUCE implementation notes
+     (Note_Sasaki_GINT_lecture_note.pdf; a third-party published excerpt on
+     the right half of p. 5 is masked white), and English typewritten
+     Program GINT manual and flowchart (Note_Sasaki_GINT_manual.pdf) by
+     Professor Emeritus Fukashi Sasaki (Department of Chemistry, Faculty of
+     Science, Hokkaido University). Archived and redistributed with the
+     explicit permission of Professor Emeritus Fukashi Sasaki.
 
 5. Third-Party Proprietary Data Exclusion
    This distribution contains ZERO parameter tables or source code from

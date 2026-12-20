@@ -11,12 +11,12 @@
 
 \newcommand{\leanbadge}[1]{\textup{\footnotesize\textcolor{teal!75!black}{\texttt{[Lean: #1]}}}}
 
-\title{\textbf{Mathematical Formulation of \texttt{libgint\_c}}\\
+\title{\textbf{Mathematical Formulation of \texttt{SymGINT}}\\
 \large Sasaki's Differential-Operator GINT Method, Generalized Model Core Potentials,\\
 High-Symmetry Schur-Reduced Integrals, and Lean~4 Kernel Verification}
 \author{Based on the original GINT formulation by F.~Sasaki (1973)\\
 Extended and formally verified in Lean~4 (\texttt{GintFormal})\\
-Modernized for \texttt{libgint\_c} (C11)}
+Modernized for \texttt{SymGINT} (C11)}
 \date{\today}
 
 \begin{document}
@@ -25,7 +25,7 @@ Modernized for \texttt{libgint\_c} (C11)}
 \bigskip
 
 \begin{abstract}
-This document presents the complete mathematical formulation implemented in \texttt{libgint\_c},
+This document presents the complete mathematical formulation implemented in \texttt{SymGINT},
 a standalone pure-C11 molecular integral library built upon F.~Sasaki's 1973 GINT
 differential-operator formulation.
 Every derivation in Sections~2, 3, 4, and~6 is written step by step without skipping algebraic
@@ -57,7 +57,7 @@ the Gaussian center, transforming the resulting Cartesian derivatives into radia
 $D_s^k$ via the universal combinatorial coefficients $A_{n,p}$, and contracting with the Boys
 function $F_k(\mu s^2)$.
 
-The modern C11 library \texttt{libgint\_c} preserves Sasaki's algebraic kernels verbatim while
+The modern C11 library \texttt{SymGINT} preserves Sasaki's algebraic kernels verbatim while
 removing all legacy FACOM~230-60 fixed-size limits and numerical hacks (such as the finite
 $\delta_2 = 2\times 10^{40}$ proxy for one-electron integrals), and adds:
 \begin{enumerate}
@@ -94,7 +94,7 @@ normalization
   = \left(\frac{2\alpha}{\pi}\right)^{3/4}
     \frac{(4\alpha)^{(n_x+n_y+n_z)/2}}{\sqrt{(2n_x-1)!!\,(2n_y-1)!!\,(2n_z-1)!!}}.
 \end{equation}
-When constructing shells from raw GAMESS coefficients $d_{ap}$, \texttt{libgint\_c} computes
+When constructing shells from raw GAMESS coefficients $d_{ap}$, \texttt{SymGINT} computes
 $c_{ap} = d_{ap} N_{\mathrm{rad}}(l, \alpha_{ap})$ and renormalizes the contracted radial function
 so that
 \begin{equation}
@@ -104,7 +104,7 @@ so that
 \end{equation}
 yielding strictly unit-normalized spherical GTOs for every $l \ge 0$. (In contrast, the legacy
 Fortran \texttt{FNFB} routine absorbed a global factor $(4\pi^{5/2})^{1/4} \approx 3.7655850551068593$
-into every orbital and compensated for it in \texttt{FINTE}; \texttt{libgint\_c} uses standard
+into every orbital and compensated for it in \texttt{FINTE}; \texttt{SymGINT} uses standard
 unit normalization throughout.)
 
 \subsection{Overlap Charge Distribution and Gaussian Product Theorem}
@@ -331,7 +331,7 @@ $Q^{(0,0)}_x = (1)$ yields the unique degree-$(l_a + l_b)$ polynomial
   (x - X_a)^{l_a}(x - X_b)^{l_b}\, e^{-\gamma_{ab}(x - X_{ab})^2}
   = Q_{x,ab}^{(l_a, l_b)}\!\left(\frac{\partial}{\partial X_{ab}}\right) e^{-\gamma_{ab}(x - X_{ab})^2}.
 \end{equation}
-In \texttt{libgint\_c}, the entire table $\{Q_{\alpha,ab}^{(n_a, n_b)}\}$ for
+In \texttt{SymGINT}, the entire table $\{Q_{\alpha,ab}^{(n_a, n_b)}\}$ for
 $0 \le n_a \le l_a^{\max}$, $0 \le n_b \le l_b^{\max}$ is precomputed once per shell pair and
 shared across all Cartesian components and integral types.
 
@@ -684,7 +684,7 @@ Solving for $F_{k-1}(T)$ or $F_k(T)$ yields the downward and upward recurrences
   F_k(T) &= \frac{(2k - 1)\,F_{k-1}(T) - e^{-T}}{2T}
   &&\text{(upward, } T \neq 0\text{)}. \nonumber
 \end{align}
-In \texttt{libgint\_c} (\texttt{gint\_boys.c}), $F_0(T)\dots F_m(T)$ are evaluated to machine
+In \texttt{SymGINT} (\texttt{gint\_boys.c}), $F_0(T)\dots F_m(T)$ are evaluated to machine
 precision ($\lesssim 2\times 10^{-15}$) for arbitrary $m$:
 \begin{itemize}
   \item For $0 \le T < T_{\mathrm{cut}} = 2m_{\max} + 36$: around the nearest precomputed grid
@@ -874,7 +874,7 @@ reduced exponent and prefactor converge analytically as $\delta_2 \to \infty$
    = \frac{2\pi}{\gamma_1}. \label{eq:lim_pref}
 \end{align}
 (Whereas the 1973 Fortran code approximated this limit numerically by setting
-$\delta_2 = 2\times 10^{40}$, \texttt{libgint\_c} evaluates these exact limits directly.)
+$\delta_2 = 2\times 10^{40}$, \texttt{SymGINT} evaluates these exact limits directly.)
 
 \subsubsection{1. Overlap Integral \texorpdfstring{$S_{ab} = \langle a | b \rangle$}{Sab = <a|b>}}
 Factoring into three 1D integrals via \leanbadge{GintFormal.gladPoly\_sound} reduces the overlap
@@ -1070,7 +1070,7 @@ establishing the exact Poisson identity
   = V_{ab}^{(2,0,0)}(\bm{R}_C) + V_{ab}^{(0,2,0)}(\bm{R}_C) + V_{ab}^{(0,0,2)}(\bm{R}_C)
   = -4\pi\,\psi_a(\bm{R}_C)\psi_b(\bm{R}_C),
 \end{equation}
-used as a machine-precision self-consistency check in \texttt{libgint\_c}.
+used as a machine-precision self-consistency check in \texttt{SymGINT}.
 
 % ============================================================================
 \section{Real Solid Harmonics and Angular Momentum Ordering}
@@ -1081,7 +1081,7 @@ $Y_{lm}(\hat{\bm{r}})$ are homogeneous polynomials of degree $l$ in $(x,y,z)$ di
 \begin{equation}
   r^l Y_{lm}(\hat{\bm{r}}) = \sum_{n_x+n_y+n_z = l} C^{(l)}_{m;\,n_x,n_y,n_z}\, x^{n_x} y^{n_y} z^{n_z}.
 \end{equation}
-\texttt{libgint\_c} computes the transformation matrix $C^{(l)}$ analytically for arbitrary $l$
+\texttt{SymGINT} computes the transformation matrix $C^{(l)}$ analytically for arbitrary $l$
 (\texttt{gint\_c2s.c}) using the Racah/associated-Legendre polynomial expansion, with Condon--Shortley-free
 real solid harmonic phase conventions matching \texttt{libcint} and LeanFS \texttt{real\_harmonics.json}.
 Three row orderings are supported:

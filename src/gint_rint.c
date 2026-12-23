@@ -207,12 +207,14 @@ static void contract_gaunt_16(const double *G9, size_t ntot, double *out16) {
     }
 }
 
-void gint_r2e_quartet(const GintContext *ctx,
-                      const GintRPair *ab, const GintRPair *cd,
-                      GintRWork *work,
-                      double *llll, double *ssll, double *llss, double *ssss,
-                      double *gaunt_lsls, double *gaunt_lssl,
-                      double *gauge_lsls, double *gauge_lssl) {
+void gint_r2e_quartet_ex(const GintContext *ctx,
+                         const GintRPair *ab, const GintRPair *cd,
+                         GintRWork *work,
+                         double *llll, double *ssll, double *llss, double *ssss,
+                         double *gaunt_lsls, double *gaunt_lssl,
+                         double *gaunt_slls, double *gaunt_slsl,
+                         double *gauge_lsls, double *gauge_lssl,
+                         double *gauge_slls, double *gauge_slsl) {
     if (!ctx || !ab || !cd) return;
     int n1 = ab->noi * ab->noj;
     int n2 = cd->noi * cd->noj;
@@ -224,13 +226,19 @@ void gint_r2e_quartet(const GintContext *ctx,
     if (ssss)       memset(ssss,       0, 16u * ntot * sizeof(double));
     if (gaunt_lsls) memset(gaunt_lsls, 0, 16u * ntot * sizeof(double));
     if (gaunt_lssl) memset(gaunt_lssl, 0, 16u * ntot * sizeof(double));
+    if (gaunt_slls) memset(gaunt_slls, 0, 16u * ntot * sizeof(double));
+    if (gaunt_slsl) memset(gaunt_slsl, 0, 16u * ntot * sizeof(double));
     if (gauge_lsls) memset(gauge_lsls, 0, 16u * ntot * sizeof(double));
     if (gauge_lssl) memset(gauge_lssl, 0, 16u * ntot * sizeof(double));
+    if (gauge_slls) memset(gauge_slls, 0, 16u * ntot * sizeof(double));
+    if (gauge_slsl) memset(gauge_slsl, 0, 16u * ntot * sizeof(double));
 
     if (ab->npair == 0 || cd->npair == 0) return;
 
-    bool need_coul = (llll || ssll || llss || ssss || gaunt_lsls || gaunt_lssl);
-    bool need_r12  = (gauge_lsls || gauge_lssl);
+    bool any_gaunt = (gaunt_lsls || gaunt_lssl || gaunt_slls || gaunt_slsl);
+    bool any_gauge = (gauge_lsls || gauge_lssl || gauge_slls || gauge_slsl);
+    bool need_coul = (llll || ssll || llss || ssss || any_gaunt);
+    bool need_r12  = any_gauge;
     if (!need_coul && !need_r12) return;
 
     /* Determine maximum kernel degree needed */
@@ -238,7 +246,7 @@ void gint_r2e_quartet(const GintContext *ctx,
     if (llll)                   m_coul = ab->L_ll + cd->L_ll;
     if (ssll && ab->L_ss + cd->L_ll > m_coul) m_coul = ab->L_ss + cd->L_ll;
     if (llss && ab->L_ll + cd->L_ss > m_coul) m_coul = ab->L_ll + cd->L_ss;
-    if ((gaunt_lsls || gaunt_lssl) && ab->L_ls + cd->L_ls > m_coul) m_coul = ab->L_ls + cd->L_ls;
+    if (any_gaunt && ab->L_ls + cd->L_ls > m_coul) m_coul = ab->L_ls + cd->L_ls;
     if (ssss && ab->L_ss + cd->L_ss > m_coul) m_coul = ab->L_ss + cd->L_ss;
 
     int m_r12 = need_r12 ? (ab->L_ls + cd->L_ls + 2) : 0;
@@ -251,11 +259,11 @@ void gint_r2e_quartet(const GintContext *ctx,
     }
 
     GintTUV *tuv_ab_ll = (llll || llss) ? (GintTUV *)malloc((size_t)ab->ntuv_ll * sizeof(GintTUV)) : NULL;
-    GintTUV *tuv_ab_ls = (gaunt_lsls || gaunt_lssl || gauge_lsls || gauge_lssl) ? (GintTUV *)malloc((size_t)ab->ntuv_ls * sizeof(GintTUV)) : NULL;
+    GintTUV *tuv_ab_ls = (any_gaunt || any_gauge) ? (GintTUV *)malloc((size_t)ab->ntuv_ls * sizeof(GintTUV)) : NULL;
     GintTUV *tuv_ab_ss = (ssll || ssss) ? (GintTUV *)malloc((size_t)ab->ntuv_ss * sizeof(GintTUV)) : NULL;
 
     GintTUV *tuv_cd_ll = (llll || ssll) ? (GintTUV *)malloc((size_t)cd->ntuv_ll * sizeof(GintTUV)) : NULL;
-    GintTUV *tuv_cd_ls = (gaunt_lsls || gaunt_lssl || gauge_lsls || gauge_lssl) ? (GintTUV *)malloc((size_t)cd->ntuv_ls * sizeof(GintTUV)) : NULL;
+    GintTUV *tuv_cd_ls = (any_gaunt || any_gauge) ? (GintTUV *)malloc((size_t)cd->ntuv_ls * sizeof(GintTUV)) : NULL;
     GintTUV *tuv_cd_ss = (llss || ssss) ? (GintTUV *)malloc((size_t)cd->ntuv_ss * sizeof(GintTUV)) : NULL;
 
     if (tuv_ab_ll) gint_rtuv_fill(ab->L_ll, tuv_ab_ll);
@@ -272,6 +280,8 @@ void gint_r2e_quartet(const GintContext *ctx,
 
     double *G9_lsls = gaunt_lsls ? (double *)calloc(9u * ntot, sizeof(double)) : NULL;
     double *G9_lssl = gaunt_lssl ? (double *)calloc(9u * ntot, sizeof(double)) : NULL;
+    double *G9_slls = gaunt_slls ? (double *)calloc(9u * ntot, sizeof(double)) : NULL;
+    double *G9_slsl = gaunt_slsl ? (double *)calloc(9u * ntot, sizeof(double)) : NULL;
     double *Vbuf    = need_r12   ? (double *)malloc(ntot * sizeof(double))    : NULL;
 
     int mc1 = m_coul + 1;
@@ -360,51 +370,57 @@ void gint_r2e_quartet(const GintContext *ctx,
                     }
                 }
 
-                if ((G9_lsls || G9_lssl) && (ab->kinds & GINT_R_LS)) {
+                if (G9_lsls || G9_lssl || G9_slls || G9_slsl) {
                     build_rmat(work->R_c, mc1, tuv_ab_ls, ab->ntuv_ls, tuv_cd_ls, cd->ntuv_ls,
                                0, 0, 0, k1k2, Rmat);
-                    for (int j = 0; j < 3; j++) {
-                        const double *Eab = ab->E_ls + ((size_t)ip * 3u + (size_t)j) * (size_t)n1 * (size_t)ab->ntuv_ls;
-                        /* Reuse Tmp = Eab * Rmat for both LS-LS and LS-SL */
-                        memset(Tmp, 0, (size_t)n1 * (size_t)cd->ntuv_ls * sizeof(double));
-                        for (int i = 0; i < n1; i++) {
-                            const double *e1 = Eab + (size_t)i * (size_t)ab->ntuv_ls;
-                            double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
-                            for (int a = 0; a < ab->ntuv_ls; a++) {
-                                double v = e1[a];
-                                if (v == 0.0) continue;
-                                const double *ra = Rmat + (size_t)a * (size_t)cd->ntuv_ls;
-                                for (int b = 0; b < cd->ntuv_ls; b++) ti[b] += v * ra[b];
+                    for (int bpass = 0; bpass < 2; bpass++) {
+                        double *g9_ls = (bpass == 0) ? G9_lsls : G9_slls;
+                        double *g9_sl = (bpass == 0) ? G9_lssl : G9_slsl;
+                        const double *Eab_base = (bpass == 0) ? ab->E_ls : ab->E_sl;
+                        if ((!g9_ls && !g9_sl) || !Eab_base) continue;
+
+                        for (int j = 0; j < 3; j++) {
+                            const double *Eab = Eab_base + ((size_t)ip * 3u + (size_t)j) * (size_t)n1 * (size_t)ab->ntuv_ls;
+                            memset(Tmp, 0, (size_t)n1 * (size_t)cd->ntuv_ls * sizeof(double));
+                            for (int i = 0; i < n1; i++) {
+                                const double *e1 = Eab + (size_t)i * (size_t)ab->ntuv_ls;
+                                double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
+                                for (int a = 0; a < ab->ntuv_ls; a++) {
+                                    double v = e1[a];
+                                    if (v == 0.0) continue;
+                                    const double *ra = Rmat + (size_t)a * (size_t)cd->ntuv_ls;
+                                    for (int b = 0; b < cd->ntuv_ls; b++) ti[b] += v * ra[b];
+                                }
                             }
-                        }
-                        if (G9_lsls && (cd->kinds & GINT_R_LS)) {
-                            for (int l = 0; l < 3; l++) {
-                                const double *Ecd = cd->E_ls + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
-                                double *out = G9_lsls + ((size_t)j * 3u + (size_t)l) * ntot;
-                                for (int i = 0; i < n1; i++) {
-                                    const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
-                                    double *oi = out + (size_t)i * (size_t)n2;
-                                    for (int k = 0; k < n2; k++) {
-                                        const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
-                                        double sum = 0.0;
-                                        for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
-                                        oi[k] += sum;
+                            if (g9_ls && (cd->kinds & GINT_R_LS)) {
+                                for (int l = 0; l < 3; l++) {
+                                    const double *Ecd = cd->E_ls + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
+                                    double *out = g9_ls + ((size_t)j * 3u + (size_t)l) * ntot;
+                                    for (int i = 0; i < n1; i++) {
+                                        const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
+                                        double *oi = out + (size_t)i * (size_t)n2;
+                                        for (int k = 0; k < n2; k++) {
+                                            const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
+                                            double sum = 0.0;
+                                            for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
+                                            oi[k] += sum;
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (G9_lssl && (cd->kinds & GINT_R_SL)) {
-                            for (int l = 0; l < 3; l++) {
-                                const double *Ecd = cd->E_sl + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
-                                double *out = G9_lssl + ((size_t)j * 3u + (size_t)l) * ntot;
-                                for (int i = 0; i < n1; i++) {
-                                    const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
-                                    double *oi = out + (size_t)i * (size_t)n2;
-                                    for (int k = 0; k < n2; k++) {
-                                        const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
-                                        double sum = 0.0;
-                                        for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
-                                        oi[k] += sum;
+                            if (g9_sl && (cd->kinds & GINT_R_SL)) {
+                                for (int l = 0; l < 3; l++) {
+                                    const double *Ecd = cd->E_sl + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
+                                    double *out = g9_sl + ((size_t)j * 3u + (size_t)l) * ntot;
+                                    for (int i = 0; i < n1; i++) {
+                                        const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
+                                        double *oi = out + (size_t)i * (size_t)n2;
+                                        for (int k = 0; k < n2; k++) {
+                                            const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
+                                            double sum = 0.0;
+                                            for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
+                                            oi[k] += sum;
+                                        }
                                     }
                                 }
                             }
@@ -414,7 +430,7 @@ void gint_r2e_quartet(const GintContext *ctx,
             }
 
             /* --- Breit gauge kernel (ONE r12 build -> 6 shifted Rmat -> 16-comp C_pq) --- */
-            if (need_r12 && (ab->kinds & GINT_R_LS)) {
+            if (need_r12) {
                 gint_rkernel_build(ctx, work, GINT_2E_R12, m_r12, g1, P1, g2, P2, work->R_r);
 
                 for (int sab = 0; sab < 6; sab++) {
@@ -425,56 +441,60 @@ void gint_r2e_quartet(const GintContext *ctx,
                     build_rmat(work->R_r, mr1, tuv_ab_ls, ab->ntuv_ls, tuv_cd_ls, cd->ntuv_ls,
                                shx, shy, shz, k1k2, Rmat);
 
-                    for (int j = 0; j < 3; j++) {
-                        const double *Eab = ab->E_ls + ((size_t)ip * 3u + (size_t)j) * (size_t)n1 * (size_t)ab->ntuv_ls;
-                        memset(Tmp, 0, (size_t)n1 * (size_t)cd->ntuv_ls * sizeof(double));
-                        for (int i = 0; i < n1; i++) {
-                            const double *e1 = Eab + (size_t)i * (size_t)ab->ntuv_ls;
-                            double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
-                            for (int a = 0; a < ab->ntuv_ls; a++) {
-                                double v = e1[a];
-                                if (v == 0.0) continue;
-                                const double *ra = Rmat + (size_t)a * (size_t)cd->ntuv_ls;
-                                for (int b = 0; b < cd->ntuv_ls; b++) ti[b] += v * ra[b];
-                            }
-                        }
+                    for (int bpass = 0; bpass < 2; bpass++) {
+                        double *gout_ls = (bpass == 0) ? gauge_lsls : gauge_slls;
+                        double *gout_sl = (bpass == 0) ? gauge_lssl : gauge_slsl;
+                        const double *Eab_base = (bpass == 0) ? ab->E_ls : ab->E_sl;
+                        if ((!gout_ls && !gout_sl) || !Eab_base) continue;
 
-                        /* Accumulate into gauge_lsls and/or gauge_lssl for all (p, q) matching (a0, b0) */
-                        for (int pass = 0; pass < 2; pass++) {
-                            double *gout = (pass == 0) ? gauge_lsls : gauge_lssl;
-                            const double *Ecd_base = (pass == 0) ? cd->E_ls : cd->E_sl;
-                            if (!gout || !Ecd_base) continue;
-
-                            for (int l = 0; l < 3; l++) {
-                                const double *Ecd = Ecd_base + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
-                                /* Compute Vbuf = Tmp * Ecd^T */
-                                for (int i = 0; i < n1; i++) {
-                                    const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
-                                    double *vi = Vbuf + (size_t)i * (size_t)n2;
-                                    for (int k = 0; k < n2; k++) {
-                                        const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
-                                        double sum = 0.0;
-                                        for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
-                                        vi[k] = sum;
-                                    }
+                        for (int j = 0; j < 3; j++) {
+                            const double *Eab = Eab_base + ((size_t)ip * 3u + (size_t)j) * (size_t)n1 * (size_t)ab->ntuv_ls;
+                            memset(Tmp, 0, (size_t)n1 * (size_t)cd->ntuv_ls * sizeof(double));
+                            for (int i = 0; i < n1; i++) {
+                                const double *e1 = Eab + (size_t)i * (size_t)ab->ntuv_ls;
+                                double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
+                                for (int a = 0; a < ab->ntuv_ls; a++) {
+                                    double v = e1[a];
+                                    if (v == 0.0) continue;
+                                    const double *ra = Rmat + (size_t)a * (size_t)cd->ntuv_ls;
+                                    for (int b = 0; b < cd->ntuv_ls; b++) ti[b] += v * ra[b];
                                 }
+                            }
 
-                                /* Scatter Vbuf into all (p, q) with U^p_{a,j} * U^q_{b,l} where ab_sym_idx[a][b] == sab */
-                                for (int p = 0; p < 4; p++) {
-                                    const UTerm4c *up = &GINT_U4C[p];
-                                    for (int iu = 0; iu < up->n; iu++) {
-                                        if (up->j[iu] != j) continue;
-                                        int aa = up->a[iu];
-                                        double wp = up->w[iu];
-                                        for (int q = 0; q < 4; q++) {
-                                            const UTerm4c *uq = &GINT_U4C[q];
-                                            for (int ju = 0; ju < uq->n; ju++) {
-                                                if (uq->j[ju] != l) continue;
-                                                int bb = uq->a[ju];
-                                                if (ab_sym_idx[aa][bb] != sab) continue;
-                                                double w = wp * uq->w[ju];
-                                                double *dst = gout + ((size_t)p * 4u + (size_t)q) * ntot;
-                                                for (size_t kk = 0; kk < ntot; kk++) dst[kk] += w * Vbuf[kk];
+                            for (int kpass = 0; kpass < 2; kpass++) {
+                                double *gout = (kpass == 0) ? gout_ls : gout_sl;
+                                const double *Ecd_base = (kpass == 0) ? cd->E_ls : cd->E_sl;
+                                if (!gout || !Ecd_base) continue;
+
+                                for (int l = 0; l < 3; l++) {
+                                    const double *Ecd = Ecd_base + ((size_t)iq * 3u + (size_t)l) * (size_t)n2 * (size_t)cd->ntuv_ls;
+                                    for (int i = 0; i < n1; i++) {
+                                        const double *ti = Tmp + (size_t)i * (size_t)cd->ntuv_ls;
+                                        double *vi = Vbuf + (size_t)i * (size_t)n2;
+                                        for (int k = 0; k < n2; k++) {
+                                            const double *e2 = Ecd + (size_t)k * (size_t)cd->ntuv_ls;
+                                            double sum = 0.0;
+                                            for (int b = 0; b < cd->ntuv_ls; b++) sum += ti[b] * e2[b];
+                                            vi[k] = sum;
+                                        }
+                                    }
+
+                                    for (int p = 0; p < 4; p++) {
+                                        const UTerm4c *up = &GINT_U4C[p];
+                                        for (int iu = 0; iu < up->n; iu++) {
+                                            if (up->j[iu] != j) continue;
+                                            int aa = up->a[iu];
+                                            double wp = up->w[iu];
+                                            for (int q = 0; q < 4; q++) {
+                                                const UTerm4c *uq = &GINT_U4C[q];
+                                                for (int ju = 0; ju < uq->n; ju++) {
+                                                    if (uq->j[ju] != l) continue;
+                                                    int bb = uq->a[ju];
+                                                    if (ab_sym_idx[aa][bb] != sab) continue;
+                                                    double w = wp * uq->w[ju];
+                                                    double *dst = gout + ((size_t)p * 4u + (size_t)q) * ntot;
+                                                    for (size_t kk = 0; kk < ntot; kk++) dst[kk] += w * Vbuf[kk];
+                                                }
                                             }
                                         }
                                     }
@@ -489,11 +509,25 @@ void gint_r2e_quartet(const GintContext *ctx,
 
     if (G9_lsls) { contract_gaunt_16(G9_lsls, ntot, gaunt_lsls); free(G9_lsls); }
     if (G9_lssl) { contract_gaunt_16(G9_lssl, ntot, gaunt_lssl); free(G9_lssl); }
+    if (G9_slls) { contract_gaunt_16(G9_slls, ntot, gaunt_slls); free(G9_slls); }
+    if (G9_slsl) { contract_gaunt_16(G9_slsl, ntot, gaunt_slsl); free(G9_slsl); }
     free(Vbuf);
     free(Rmat);
     free(tuv_cd_ss); free(tuv_cd_ls); free(tuv_cd_ll);
     free(tuv_ab_ss); free(tuv_ab_ls); free(tuv_ab_ll);
     if (loc_work) gint_rwork_destroy(loc_work);
+}
+
+void gint_r2e_quartet(const GintContext *ctx,
+                      const GintRPair *ab, const GintRPair *cd,
+                      GintRWork *work,
+                      double *llll, double *ssll, double *llss, double *ssss,
+                      double *gaunt_lsls, double *gaunt_lssl,
+                      double *gauge_lsls, double *gauge_lssl) {
+    gint_r2e_quartet_ex(ctx, ab, cd, work,
+                        llll, ssll, llss, ssss,
+                        gaunt_lsls, gaunt_lssl, NULL, NULL,
+                        gauge_lsls, gauge_lssl, NULL, NULL);
 }
 
 /* ============================================================================
@@ -503,6 +537,9 @@ void gint_r2e_quartet(const GintContext *ctx,
 void gint_rpair_compute_schwarz(const GintContext *ctx, GintRPair *pair) {
     if (!ctx || !pair || pair->has_schwarz) return;
     pair->schwarz_ll = 0.0;
+    pair->schwarz_ss_max = 0.0;
+    pair->schwarz_gaunt_ls = 0.0;
+    pair->schwarz_gaunt_sl = 0.0;
     for (int p = 0; p < 4; p++) pair->schwarz_ss[p] = 0.0;
     for (int a = 0; a < 3; a++) { pair->schwarz_ls[a] = 0.0; pair->schwarz_sl[a] = 0.0; }
     pair->has_schwarz = true;
@@ -529,6 +566,7 @@ void gint_rpair_compute_schwarz(const GintContext *ctx, GintRPair *pair) {
     if (pair->kinds & GINT_R_SS) {
         double *buf = (double *)malloc(16u * ntot * sizeof(double));
         gint_r2e_quartet(ctx, pair, pair, work, NULL, NULL, NULL, buf, NULL, NULL, NULL, NULL);
+        double smax = 0.0;
         for (int p = 0; p < 4; p++) {
             const double *blk = buf + ((size_t)p * 4u + (size_t)p) * ntot;
             double mx = 0.0;
@@ -537,11 +575,44 @@ void gint_rpair_compute_schwarz(const GintContext *ctx, GintRPair *pair) {
                 if (v > mx) mx = v;
             }
             pair->schwarz_ss[p] = sqrt(mx);
+            if (pair->schwarz_ss[p] > smax) smax = pair->schwarz_ss[p];
         }
+        pair->schwarz_ss_max = smax;
         free(buf);
     }
 
     if (pair->kinds & (GINT_R_LS | GINT_R_SL)) {
+        /* Exact contracted Gaunt diagonal C^Gaunt_{pp}(ab|ab) (also bounds Breit = -Gaunt + 0.5*Gauge!) */
+        double *b_ls = (pair->kinds & GINT_R_LS) ? (double *)malloc(16u * ntot * sizeof(double)) : NULL;
+        double *b_sl = (pair->kinds & GINT_R_SL) ? (double *)malloc(16u * ntot * sizeof(double)) : NULL;
+        gint_r2e_quartet_ex(ctx, pair, pair, work,
+                            NULL, NULL, NULL, NULL,
+                            b_ls, NULL, NULL, b_sl,
+                            NULL, NULL, NULL, NULL);
+        if (b_ls) {
+            double mx = 0.0;
+            for (int p = 0; p < 4; p++) {
+                const double *blk = b_ls + ((size_t)p * 4u + (size_t)p) * ntot;
+                for (int ij = 0; ij < n1; ij++) {
+                    double v = fabs(blk[(size_t)ij * (size_t)n1 + (size_t)ij]);
+                    if (v > mx) mx = v;
+                }
+            }
+            pair->schwarz_gaunt_ls = sqrt(mx);
+            free(b_ls);
+        }
+        if (b_sl) {
+            double mx = 0.0;
+            for (int p = 0; p < 4; p++) {
+                const double *blk = b_sl + ((size_t)p * 4u + (size_t)p) * ntot;
+                for (int ij = 0; ij < n1; ij++) {
+                    double v = fabs(blk[(size_t)ij * (size_t)n1 + (size_t)ij]);
+                    if (v > mx) mx = v;
+                }
+            }
+            pair->schwarz_gaunt_sl = sqrt(mx);
+            free(b_sl);
+        }
         /* Direct diagonal (g_a | 1/r12 | g_a) for a = 0,1,2 */
         int nt = pair->ntuv_ls;
         int m_coul = pair->L_ls * 2;

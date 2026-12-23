@@ -112,11 +112,12 @@ GintPair *gint_pair_create2(const GintContext *ctx, const GintMol *mol,
             double *Pp = &pair->P[ip * 3];
             for (int d = 0; d < 3; d++) {
                 double p_val = (Ra[d] == Rb[d]) ? Ra[d] : (ea * Ra[d] + eb * Rb[d]) * inv_g;
+                double PA    = (Ra[d] == Rb[d]) ? 0.0   : (eb * inv_g) * (Rb[d] - Ra[d]);
+                double PB    = (Ra[d] == Rb[d]) ? 0.0   : (ea * inv_g) * (Ra[d] - Rb[d]);
                 Pp[d] = p_val;
 
                 double *Q_ax = pair->Q1d + ((size_t)ip * 3u + (size_t)d) * per_axis;
-                gint_glad_table_1d(Q_ax, pair->la_q, pair->lb_q,
-                                   p_val - Ra[d], p_val - Rb[d], inv_2g);
+                gint_glad_table_1d(Q_ax, pair->la_q, pair->lb_q, PA, PB, inv_2g);
             }
             ip++;
         }

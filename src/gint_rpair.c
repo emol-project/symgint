@@ -374,10 +374,12 @@ GintRPair *gint_rpair_create(const GintContext *ctx, const GintMol *mol,
             double *Pp = &pair->P[ip * 3];
             for (int d = 0; d < 3; d++) {
                 double pval = (Ra[d] == Rb[d]) ? Ra[d] : (ea * Ra[d] + eb * Rb[d]) * inv_g;
+                double PA   = (Ra[d] == Rb[d]) ? 0.0   : (eb * inv_g) * (Rb[d] - Ra[d]);
+                double PB   = (Ra[d] == Rb[d]) ? 0.0   : (ea * inv_g) * (Ra[d] - Rb[d]);
                 Pp[d] = pval;
                 double *base = T1d + (size_t)d * 4u * tbl_sz;
                 memset(base, 0, 4u * tbl_sz * sizeof(double));
-                build_stable_1d_tables(la, lb, ea, eb, pval - Ra[d], pval - Rb[d], inv_2g, stride,
+                build_stable_1d_tables(la, lb, ea, eb, PA, PB, inv_2g, stride,
                                        base + 0u * tbl_sz, base + 1u * tbl_sz,
                                        base + 2u * tbl_sz, base + 3u * tbl_sz);
             }

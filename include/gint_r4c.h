@@ -97,6 +97,9 @@ typedef struct {
     double       schwarz_ls[3];
     double       schwarz_sl[3];
     bool         has_schwarz;
+    double       schwarz_ss_max;    /* max_p schwarz_ss[p] */
+    double       schwarz_gaunt_ls;  /* max_{p,ij} sqrt(|C^Gaunt_{pp}(LS|LS)_{ij,ij}|) */
+    double       schwarz_gaunt_sl;  /* max_{p,ij} sqrt(|C^Gaunt_{pp}(SL|SL)_{ij,ij}|) */
 } GintRPair;
 
 /* Build pre-expanded shell pair with stable steep-exponent derivative tables.
@@ -192,6 +195,18 @@ void gint_r2e_quartet(const GintContext *ctx,
                       double *gaunt_lsls, double *gaunt_lssl,
                       double *gauge_lsls, double *gauge_lssl);
 
+/* Extended unified 2e quartet driver also returning (SL|LS) and (SL|SL) for Gaunt
+ * and Breit gauge (all from the SAME Coulomb and r12 kernels), enabling exact 8-fold
+ * W4 permutation expansion from ONE quartet evaluation per orbit representative. */
+void gint_r2e_quartet_ex(const GintContext *ctx,
+                         const GintRPair *ab, const GintRPair *cd,
+                         GintRWork *work,
+                         double *llll, double *ssll, double *llss, double *ssss,
+                         double *gaunt_lsls, double *gaunt_lssl,
+                         double *gaunt_slls, double *gaunt_slsl,
+                         double *gauge_lsls, double *gauge_lssl,
+                         double *gauge_slls, double *gauge_slsl);
+
 /* ============================================================================
  * 5. 4-Component Point-Group J, K & Orbit-Representative Visitor (gint_sym_rjk.c)
  * ============================================================================ */
@@ -236,6 +251,30 @@ int gint_sym_rjk(const GintContext *ctx, const GintMol *mol,
                  double *K_ll, double *K_ss, double *K_ls,
                  GintSym2eStats *stats);
 
+/* Reusable SCF plan caching pre-expanded shell pairs, Schwarz bounds, and
+ * point-group orbit representatives (avoids recomputing them every SCF cycle). */
+typedef struct GintRJKPlan GintRJKPlan;
+
+GintRJKPlan *gint_rjk_plan_create(const GintContext *ctx, const GintMol *mol,
+                                  const GintSymSpace *sp, unsigned int kinds,
+                                  bool use_skeleton);
+void         gint_rjk_plan_destroy(GintRJKPlan *plan);
+
+/* Number of W-unique quartets and skeleton representatives stored in `plan`. */
+long         gint_rjk_plan_n_quartets(const GintRJKPlan *plan);
+long         gint_rjk_plan_n_reps(const GintRJKPlan *plan);
+
+/* Run 4c J/K using a precomputed `plan`. Supports lock-free parallel partitioning
+ * across `nparts >= 1` chunks (`0 <= part < nparts`); when `nparts > 1`, caller
+ * sums partial J/K outputs across parts and calls `gint_sym_symmetrize_quat` once
+ * (if `opts->do_symmetrize` is set and `nparts == 1`, symmetrization is done inside). */
+int gint_sym_rjk_plan_run(const GintRJKPlan *plan, const GintRJKOpts *opts,
+                          int part, int nparts,
+                          const double *D_ll, const double *D_ss, const double *D_ls,
+                          double *J_ll, double *J_ss,
+                          double *K_ll, double *K_ss, double *K_ls,
+                          GintSym2eStats *stats);
+
 /* Block passed to gint_sym_r2e_visit callback for each orbit representative Q0 */
 typedef struct {
     int           dim[4];       /* spherical shell dims of Q0[0..3] */
@@ -247,6 +286,12 @@ typedef struct {
     const double *gaunt_lssl;   /* [16 * ntot] or NULL */
     const double *gauge_lsls;   /* [16 * ntot] or NULL */
     const double *gauge_lssl;   /* [16 * ntot] or NULL */
+    /* Per-quartet Schwarz upper bounds (Q_ab * Q_cd) for screening in X^kappa */
+    double        schwarz_llll;
+    double        schwarz_ssll;
+    double        schwarz_llss;
+    double        schwarz_ssss;
+    double        schwarz_gaunt;
 } GintRBlock;
 
 typedef int (*GintRVisitFn)(void *user, const int Q0[4], double weight,

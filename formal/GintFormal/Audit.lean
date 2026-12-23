@@ -58,3 +58,14 @@ Confirms that every principal theorem depends ONLY on Lean's standard axioms
 #print axioms GintFormal.r12_Ds_action
 #print axioms GintFormal.r12_laplacian_eq_two_coulomb
 #print axioms GintFormal.hasDerivAt_prim1d
+#print axioms GintFormal.hasDerivAt_iteratedDeriv_gauss1d_x
+#print axioms GintFormal.hasDerivAt_hermiteEval
+#print axioms GintFormal.stable_D10_sound
+#print axioms GintFormal.stable_D11_sound
+#print axioms GintFormal.pauli_dot_mul
+#print axioms GintFormal.pauli_dot_swap
+#print axioms GintFormal.quatUnit_trace_mul
+#print axioms GintFormal.rkb_omega_cross_integral_zero
+#print axioms GintFormal.rkb_omega_dot_eq_two_kinetic
+#print axioms GintFormal.unified2eContract_eq_jengineAxisContract
+#print axioms GintFormal.unified_j_five_component_eq

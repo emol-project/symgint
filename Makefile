@@ -32,6 +32,9 @@ SRCS = \
 	src/gint_mcp_table.c \
 	src/gint_rel_1e.c \
 	src/gint_rel_2e.c \
+	src/gint_rpair.c \
+	src/gint_rkernel.c \
+	src/gint_rint.c \
 	src/gint_sym_linalg.c \
 	src/gint_sym_rot.c \
 	src/gint_sym_backend.c \
@@ -39,11 +42,12 @@ SRCS = \
 	src/gint_sym_orb.c \
 	src/gint_sym_int.c \
 	src/gint_sym_jk.c \
+	src/gint_sym_rjk.c \
 	src/gint_ffi.c \
 	src/gint_f77.c
 
 OBJS = $(SRCS:.c=.o)
-HDRS = include/gint.h include/gint_mcp.h include/gint_rel.h include/gint_basis.h include/gint_sym.h include/gint_ffi.h
+HDRS = include/gint.h include/gint_mcp.h include/gint_rel.h include/gint_r4c.h include/gint_basis.h include/gint_sym.h include/gint_ffi.h
 
 AR_TARGET = libsymgint.a
 SO_TARGET = libsymgint.so

@@ -110,13 +110,15 @@ GintContext *gint_ctx_create(int max_l) {
     /* Real spherical harmonic transforms for l = 0..max_l */
     ctx->c2s_libcint = (GintAngTransform *)calloc((size_t)(max_l + 1), sizeof(GintAngTransform));
     ctx->c2s_std_m   = (GintAngTransform *)calloc((size_t)(max_l + 1), sizeof(GintAngTransform));
-    if (!ctx->c2s_libcint || !ctx->c2s_std_m) {
+    ctx->c2s_leanfs  = (GintAngTransform *)calloc((size_t)(max_l + 1), sizeof(GintAngTransform));
+    if (!ctx->c2s_libcint || !ctx->c2s_std_m || !ctx->c2s_leanfs) {
         gint_ctx_destroy(ctx);
         return NULL;
     }
     for (int l = 0; l <= max_l; l++) {
         if (gint_c2s_build(ctx, l, GINT_SPH_LIBCINT, &ctx->c2s_libcint[l]) != 0 ||
-            gint_c2s_build(ctx, l, GINT_SPH_STD_M,   &ctx->c2s_std_m[l])   != 0) {
+            gint_c2s_build(ctx, l, GINT_SPH_STD_M,   &ctx->c2s_std_m[l])   != 0 ||
+            gint_c2s_build(ctx, l, GINT_SPH_LEANFS,  &ctx->c2s_leanfs[l])  != 0) {
             gint_ctx_destroy(ctx);
             return NULL;
         }
@@ -138,6 +140,12 @@ void gint_ctx_destroy(GintContext *ctx) {
             gint_ang_transform_free(&ctx->c2s_std_m[l]);
         }
         free(ctx->c2s_std_m);
+    }
+    if (ctx->c2s_leanfs) {
+        for (int l = 0; l <= ctx->max_l; l++) {
+            gint_ang_transform_free(&ctx->c2s_leanfs[l]);
+        }
+        free(ctx->c2s_leanfs);
     }
     gint_boys_table_free(&ctx->boys);
     free(ctx->anp);

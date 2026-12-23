@@ -30,6 +30,8 @@ SRCS = \
 	src/gint_c2s.c \
 	src/gint_mcp.c \
 	src/gint_mcp_table.c \
+	src/gint_rel_1e.c \
+	src/gint_rel_2e.c \
 	src/gint_sym_linalg.c \
 	src/gint_sym_rot.c \
 	src/gint_sym_backend.c \
@@ -41,7 +43,7 @@ SRCS = \
 	src/gint_f77.c
 
 OBJS = $(SRCS:.c=.o)
-HDRS = include/gint.h include/gint_mcp.h include/gint_basis.h include/gint_sym.h include/gint_ffi.h
+HDRS = include/gint.h include/gint_mcp.h include/gint_rel.h include/gint_basis.h include/gint_sym.h include/gint_ffi.h
 
 AR_TARGET = libsymgint.a
 SO_TARGET = libsymgint.so
@@ -72,6 +74,9 @@ tests/test_basis_db: tests/test_basis_db.c $(AR_TARGET)
 tests/test_jengine: tests/test_jengine.c $(AR_TARGET)
 	$(CC) $(CFLAGS) $< $(AR_TARGET) $(LIBS) -o $@
 
+tests/test_rel: tests/test_rel.c $(AR_TARGET)
+	$(CC) $(CFLAGS) $< $(AR_TARGET) $(LIBS) -o $@
+
 tests/test_f77: tests/test_f77.f $(AR_TARGET)
 	$(FC) $(FFLAGS) $< $(AR_TARGET) $(LIBS) -o $@
 
@@ -86,11 +91,12 @@ test-ffi: $(SO_TARGET) tests/test_f77 tests/test_f90
 	@JULIA_BIN=$$(command -v julia 2>/dev/null || ([ -x "$(HOME)/.juliaup/bin/julia" ] && echo "$(HOME)/.juliaup/bin/julia")); \
 	if [ -n "$$JULIA_BIN" ]; then "$$JULIA_BIN" tests/test_julia.jl; else echo "  [SKIP] julia not installed"; fi
 
-test: tests/test_gint_c tests/test_sym tests/test_basis_db tests/test_jengine test-ffi
+test: tests/test_gint_c tests/test_sym tests/test_basis_db tests/test_jengine tests/test_rel test-ffi
 	./tests/test_gint_c
 	./tests/test_sym tables
 	./tests/test_basis_db tables
 	./tests/test_jengine
+	./tests/test_rel tables
 
 test-sym: tests/test_sym
 	./tests/test_sym tables
@@ -107,5 +113,5 @@ install: all
 
 clean:
 	rm -f $(OBJS) $(AR_TARGET) $(SO_TARGET) gint_c.mod \
-	      tests/test_gint_c tests/test_sym tests/test_basis_db tests/test_jengine \
+	      tests/test_gint_c tests/test_sym tests/test_basis_db tests/test_jengine tests/test_rel \
 	      tests/test_f77 tests/test_f90

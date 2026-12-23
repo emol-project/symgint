@@ -120,6 +120,23 @@ int gint_c2s_build(const GintContext *ctx, int l, GintSphOrder order,
             fill_solid_harmonic_row(ctx, 1, m_p[row], cl, ncart,
                                     out->mat + (size_t)row * (size_t)ncart);
         }
+    } else if (order == GINT_SPH_LEANFS) {
+        /* LeanFS SE 24.1 convention: m = 0, +1 (1c), -1 (1s), +2 (2c), -2 (2s), ... */
+        int row = 0;
+        out->m_label[row] = 0;
+        fill_solid_harmonic_row(ctx, l, 0, cl, ncart,
+                                out->mat + (size_t)row * (size_t)ncart);
+        row++;
+        for (int m = 1; m <= l; m++) {
+            out->m_label[row] = +m;
+            fill_solid_harmonic_row(ctx, l, +m, cl, ncart,
+                                    out->mat + (size_t)row * (size_t)ncart);
+            row++;
+            out->m_label[row] = -m;
+            fill_solid_harmonic_row(ctx, l, -m, cl, ncart,
+                                    out->mat + (size_t)row * (size_t)ncart);
+            row++;
+        }
     } else {
         for (int row = 0; row < nout; row++) {
             int m = -l + row;
@@ -143,7 +160,9 @@ void gint_ang_transform_free(GintAngTransform *tr) {
 
 const GintAngTransform *gint_get_c2s(const GintContext *ctx, int l, GintSphOrder order) {
     if (!ctx || l < 0 || l > ctx->max_l) return NULL;
-    return (order == GINT_SPH_STD_M) ? &ctx->c2s_std_m[l] : &ctx->c2s_libcint[l];
+    if (order == GINT_SPH_STD_M)  return &ctx->c2s_std_m[l];
+    if (order == GINT_SPH_LEANFS) return &ctx->c2s_leanfs[l];
+    return &ctx->c2s_libcint[l];
 }
 
 /* dst(n_out, ncols) = T(n_out, n_cart) * src(n_cart, ncols), both column-major */

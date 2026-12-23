@@ -52,3 +52,9 @@ Confirms that every principal theorem depends ONLY on Lean's standard axioms
 #print axioms GintFormal.jengineAxisContract_eq_direct
 #print axioms GintFormal.jengine_reverse_sign_identity
 #print axioms GintFormal.jengine_full_equivalence
+#print axioms GintFormal.finite_nucleus_prefactor_eq
+#print axioms GintFormal.boys_diff_recurrence
+#print axioms GintFormal.hasDerivAt_r12Kernel
+#print axioms GintFormal.r12_Ds_action
+#print axioms GintFormal.r12_laplacian_eq_two_coulomb
+#print axioms GintFormal.hasDerivAt_prim1d

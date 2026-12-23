@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SymGINT, its Lean 4 formalization, or the accompanying Technical Note, please cite this work."
 title: "SymGINT: Formally Verified Molecular Integrals for Linear and High-Symmetry Molecules"
 type: software
-version: "1.0.1"
-date-released: "2026-12-20"
+version: "1.1.0"
+date-released: "2026-12-23"
 doi: "10.5281/zenodo.25425324"
 license: Apache-2.0
 repository-code: "https://github.com/emol-project/symgint"
@@ -27,6 +27,8 @@ keywords:
   - formal verification
   - Lean 4
   - Model Core Potential
+  - relativistic molecular integrals
+  - Dirac-Coulomb-Breit
 references:
   - type: article
     title: "Computation of Molecular Integrals over Gaussian-Type Functions (Program GINT)"

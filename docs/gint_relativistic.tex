@@ -1,0 +1,263 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\sloppy
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,citecolor=blue!60!black}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!3},
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=6pt,
+  belowskip=6pt,
+  showstringspaces=false,
+}
+
+\title{\textbf{Relativistic Four-Component Molecular Integrals in \texttt{SymGINT}}\\
+\large Formulation, C11 API (\texttt{gint\_rel.h}), Lean~4 Verification, and \texttt{libcint} Validation}
+\author{Companion Technical Note to \texttt{SymGINT} v1.1.0}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+\begin{abstract}
+This note documents the relativistic (four-component / Restricted Kinetic Balance, RKB) molecular
+integral extension introduced in \texttt{SymGINT} v1.1.0 (\texttt{include/gint\_rel.h},
+\texttt{src/gint\_rel\_1e.c}, \texttt{src/gint\_rel\_2e.c}, and point-group vector/quaternion
+averaging in \texttt{src/gint\_sym\_jk.c}). Following the same pure-C11, zero-dependency,
+thread-safe Sasaki \texttt{GINT} architecture as the non-relativistic core, the extension provides
+all real-valued spatial integrals required for four-component Dirac--Coulomb, Dirac--Coulomb--Gaunt,
+and Dirac--Coulomb--Breit SCF/CI calculations as well as two-component X2C and Breit--Pauli
+spin--orbit Hamiltonians: finite Gaussian-nucleus 1e potentials and small-component
+$W = (\bm{\sigma}\cdot\bm{p}) V (\bm{\sigma}\cdot\bm{p})$ (P1), Coulomb $(SS|LL)$ and $(SS|SS)$
+integrals with Schwarz bounds (P2), Gaunt $G_{ab}$ integrals (P3), Breit gauge $C_{pq}$ integrals
+via the $r_{12}$ radial kernel (P4), point-group polar- and axial-vector ($\det(A)\cdot A$) group
+averaging directly usable with double groups $G^*$ (P5), and relativistic 1e magnetic/electric
+property integrals (P6). The analytic finite-nucleus prefactor, $r_{12}$ radial weights $W_k$,
+Laplacian identity $\nabla^2 r_{12} = 2/r_{12}$, and primitive derivative formula are formally
+verified in Lean~4 (\texttt{formal/GintFormal/Relativistic.lean}, 7 theorems, \texttt{0 sorry},
+standard axioms only, bringing \texttt{GintFormal} to 85 theorems). All kernels are validated
+against PySCF/\texttt{libcint} to $10^{-16}$--$10^{-12}$ across contracted $s,p,d,f$ shells and
+heavy-atom Hg ($Z=80$, $\alpha_{\max} = 2.02 \times 10^9$).
+\end{abstract}
+
+% ============================================================================
+\section{Conventions and Restricted Kinetic Balance (RKB)}
+% ============================================================================
+
+We work in atomic units (electron charge $-1$, energy origin shifted by $-mc^2$). The speed of
+light $c$ is \emph{not} embedded in the spatial integrals; the caller applies $1/(2c)$ or
+$1/(4c^2)$ and spinor transformations.
+
+\subsection{RKB Basis and Electronic Coordinate Derivative}
+
+From each real contracted scalar Gaussian shell $\mu(\bm{r})$ (\texttt{GintShell}), RKB constructs
+large-component spinors $\mu \otimes |s\rangle$ and small-component spinors
+$\frac{1}{2c}(\bm{\sigma}\cdot\bm{p})\mu \otimes |s\rangle$ ($s = \pm \frac{1}{2}$,
+$\bm{p} = -i\nabla$). On each bare Cartesian primitive along axis $x$, electronic differentiation
+reads
+\begin{equation}
+  \partial_x \bigl[(x - X_a)^{n_a} e^{-\alpha_a (x - X_a)^2}\bigr]
+  = \bigl[n_a (x - X_a)^{n_a - 1} - 2\alpha_a (x - X_a)^{n_a + 1}\bigr] e^{-\alpha_a (x - X_a)^2},
+  \label{eq:prim_deriv}
+\end{equation}
+which is applied \emph{per primitive prior to contraction} using shell pairs built with
+\texttt{gint\_pair\_create2(ctx, mol, ish, jsh, extra\_la, extra\_lb)} (which stores both
+$\alpha_a, \alpha_b$ and 1D \texttt{GLAD} tables up to $l_a + \text{extra\_la}$ and
+$l_b + \text{extra\_lb}$). Spherical harmonic transformation is applied \emph{after} contraction
+into spatial components using the \emph{original} shell angular momenta $(l_a, l_b, \dots)$,
+supporting \texttt{GINT\_SPH\_LIBCINT}, \texttt{GINT\_SPH\_STD\_M}, and
+\texttt{GINT\_SPH\_LEANFS} ($m = 0, 1c, 1s, 2c, 2s, \dots$).
+
+\subsection{Real Pauli Quaternion 4-Component Convention}
+
+Using $\sigma_i \sigma_j = \delta_{ij} + i \sum_k \varepsilon_{ijk} \sigma_k$, every one-electron
+RKB distribution decomposes into four \emph{real} spatial components indexed by
+$p \in \{0, 1(x), 2(y), 3(z)\}$:
+\begin{equation}
+  \langle \mu s | \hat{O} | \nu s' \rangle
+  = A_0(\mu,\nu)\,\delta_{ss'} + i \sum_{k=1}^{3} A_k(\mu,\nu)\,(\sigma_k)_{ss'}.
+\end{equation}
+For two-electron integrals, \texttt{SymGINT} returns the real 16-component array $A_{pq}$ packed as
+\texttt{buf[(q * 4 + p) * ntot + qidx]} with column-major quartet index
+\texttt{qidx = ((id * ncc + ic) * ncb + ib) * nca + ia}.
+
+% ============================================================================
+\section{Mathematical Formulation (P1--P6)}
+% ============================================================================
+
+\subsection{P1: Finite Gaussian Nucleus and Small-Component \texorpdfstring{$W$}{W}}
+
+A spherical Gaussian nuclear charge distribution of exponent $\xi = 3 / (2\langle r^2 \rangle)$
+($\text{bohr}^{-2}$), $\rho_C(\bm{r}) = (\xi/\pi)^{3/2} e^{-\xi \|\bm{r}-\bm{R}_C\|^2}$, is
+obtained directly from Sasaki's two-electron Coulomb formula by stopping at $\delta_2 = \xi$ rather
+than taking $\delta_2 \to \infty$:
+\begin{equation}
+  \mu' = \frac{\gamma \xi}{\gamma + \xi}, \qquad
+  \text{pref} = K_{ab}\,\frac{2\pi}{\gamma}\sqrt{\frac{\xi}{\xi + \gamma}}, \qquad
+  W_k = (-2\mu')^k F_k(\mu' \|\bm{P} - \bm{R}_C\|^2).
+  \label{eq:finite_nuc}
+\end{equation}
+Setting $\xi \le 0$ selects the exact point-nucleus limit ($\mu' = \gamma$,
+$\sqrt{\xi/(\xi+\gamma)} \to 1$). This rule applies uniformly to $V$, $W$, electric field, EFG, and
+nuclear magnetic integrals, and can be chosen independently per atom.
+
+The small-component potential $W = (\bm{\sigma}\cdot\bm{p}) v_C (\bm{\sigma}\cdot\bm{p})$ has four
+real components ($W_0$ symmetric, $W_{x,y,z}$ antisymmetric in $\mu \leftrightarrow \nu$):
+\begin{equation}
+  W_0(\mu,\nu) = \sum_{a=1}^{3} \langle \partial_a \mu | v_C | \partial_a \nu \rangle, \qquad
+  W_k(\mu,\nu) = \sum_{a,b=1}^{3} \varepsilon_{kab} \langle \partial_a \mu | v_C | \partial_b \nu \rangle.
+\end{equation}
+In the one-electron RKB Dirac matrix,
+$H = \bigl(\begin{smallmatrix} V & T \\ T & W/(4c^2) - T \end{smallmatrix}\bigr)$ and
+$S_{\text{RKB}} = \bigl(\begin{smallmatrix} S & 0 \\ 0 & T/(2c^2) \end{smallmatrix}\bigr)$
+with $V = \sum_A (-Z_A) v_A$ and $W = \sum_A (-Z_A) W^{(A)}$.
+
+\subsection{P2: Relativistic Coulomb \texorpdfstring{$(SS|LL)$}{(SS|LL)} and \texorpdfstring{$(SS|SS)$}{(SS|SS)} Integrals}
+
+Defining $\Omega^L(\mu,\nu) = \mu\nu$,
+$\Omega^S_0(\mu,\nu) = \sum_a (\partial_a\mu)(\partial_a\nu)$, and
+$\Omega^S_k(\mu,\nu) = \sum_{a,b}\varepsilon_{kab}(\partial_a\mu)(\partial_b\nu)$:
+\begin{itemize}
+  \item \texttt{gint\_2e\_ssll}: 4 components $(\Omega^S_p(\mu,\nu) \,|\, \Omega^L(\lambda,\sigma))$
+        (also the exact Breit--Pauli two-electron spin--orbit kernel for $p = x,y,z$).
+  \item \texttt{gint\_2e\_ssss}: 16 components $(\Omega^S_p(\mu,\nu) \,|\, \Omega^S_q(\lambda,\sigma))$.
+  \item Schwarz upper bounds \texttt{gint\_rel\_schwarz\_ll}, \texttt{gint\_rel\_schwarz\_ss},
+        and \texttt{gint\_rel\_schwarz\_ls} return
+        $\sqrt{\max_{\text{comp},i,j} |(ij|ij)|}$ for shell-pair screening.
+\end{itemize}
+All four components are assembled in Cartesian coordinates before applying the original-$l$
+spherical transform. Maximum polynomial degree is $4(l+1) = 4l+4$, fitting inside the existing
+\texttt{ctx->max\_n}.
+
+\subsection{P3 \& P4: Gaunt and Breit Gauge Integrals via the \texorpdfstring{$r_{12}$}{r12} Kernel}
+
+For ordered $LS$ pairs $g_a(\mu,\nu) = \mu\,\partial_a\nu$:
+\begin{itemize}
+  \item \textbf{Gaunt (P3):} \texttt{gint\_2e\_gaunt} evaluates the 9 real components
+        $G_{ab}(\mu\nu|\lambda\sigma) = (\mu\,\partial_a\nu \,|\, r_{12}^{-1} \,|\, \lambda\,\partial_b\sigma)$
+        with layout \texttt{buf[(a*3 + b)*ntot + qidx]}. \texttt{gint\_2e\_gaunt\_16} contracts
+        $G_{jl}$ into 16 components $C^{\text{Gaunt}}_{pq} = \sum_{a,j,l} U^p_{aj} U^q_{al} G_{jl}$
+        where $U^0_{aj} = \delta_{aj}$ and $U^k_{aj} = \varepsilon_{ajk}$.
+  \item \textbf{Breit gauge (P4):} Using
+        $\partial_a \partial_b r_{12} = \delta_{ab}/r_{12} - r_{12,a} r_{12,b}/r_{12}^3$,
+        \texttt{gint\_2e\_gauge} evaluates the 16 contracted real components
+        \begin{equation}
+          C^{\text{gauge}}_{pq}(\mu\nu|\lambda\sigma)
+          = \sum_{a,b,j,l} U^p_{aj} U^q_{bl}\,
+            (\mu\,\partial_j\nu \,|\, \partial_a \partial_b r_{12} \,|\, \lambda\,\partial_l\sigma).
+        \end{equation}
+        The $r_{12}$ kernel enters Sasaki's \texttt{GINTA} pipeline with the identical prefactor
+        $2\pi^{5/2}/(\gamma_1\gamma_2\sqrt{\gamma_1+\gamma_2})\,K_1 K_2$ simply by replacing the
+        Coulomb Boys weights with
+        \begin{equation}
+          W_0 = \frac{(1 + T) F_0(T) - T F_1(T)}{\mu}, \qquad
+          W_k = (-2\mu)^{k-1}\bigl(F_{k-1}(T) - F_k(T)\bigr) \quad (k \ge 1),
+          \label{eq:r12_weights}
+        \end{equation}
+        and shifting the 1D convolved polynomials along axes $a$ and $b$ by $+1$ each (also
+        directly exposed via \texttt{GINT\_2E\_R12} in \texttt{gint\_2e\_pair\_quartet}).
+\end{itemize}
+In spinor form (applying phase $-i$ to $p=0$ and $\sigma_k$ to $p=k$), the full Breit interaction
+equals $-\text{Gaunt} + \frac{1}{2}\,\text{Gauge}$.
+
+\subsection{P5: Point-Group Axial/Polar Averaging (Double-Group Compatible)}
+
+For any point-group operation $s \in G$ with $3\times 3$ orthogonal matrix $A_s$, spatial AO matrices
+representing polar vectors ($g_a$, dipole) mix with $A_s$, while axial vectors ($W_k$, $\Omega^S_k$,
+magnetic moments) mix with $\det(A_s)\,A_s$:
+\begin{equation}
+  M_b \leftarrow \frac{1}{|G|} \sum_{s \in G} \sum_{a=1}^{3}
+    \bigl(\det(A_s)\bigr)^{\text{axial}} (A_s)_{ab}\,\rho(s)^{\mathsf{T}} M_a \rho(s).
+\end{equation}
+Because spatial coordinates and Pauli components transform as integer-spin (bosonic) operators
+($+1$ under $2\pi$ rotation), the two elements $\pm s$ of a double group $G^*$ act identically on
+all spatial integrals and on $A_s / \det(A_s)A_s$. Thus both the spatial integrals (P1--P4, P6)
+and the point-group averaging functions \texttt{gint\_sym\_symmetrize\_vec3} and
+\texttt{gint\_sym\_symmetrize\_quat} apply unchanged to double-group four-component SCF/CI.
+
+\subsection{P6: Relativistic One-Electron Property Integrals}
+
+\begin{itemize}
+  \item \texttt{gint\_1e\_nuc\_mag\_center} (9 comps, optional Gaussian $\xi$):
+        $\langle \mu \,|\, (r - R_N)_a / |r - R_N|^3 \,|\, \partial_j \nu \rangle
+         = -\partial_{s_a} \langle \mu \,|\, v_N \,|\, \partial_j \nu \rangle$ (hyperfine coupling).
+  \item \texttt{gint\_1e\_mag\_dip} (9 comps):
+        $\langle \mu \,|\, (r - O)_a \,|\, \partial_j \nu \rangle$ ($g$-tensor).
+  \item \texttt{gint\_1e\_dip\_ss} ($3 \times 4 = 12$ comps):
+        $\langle \partial_i \mu \,|\, (r - O)_a \,|\, \partial_j \nu \rangle$ contracted into
+        $\Omega^S_p$ (small-component transition dipole).
+\end{itemize}
+
+% ============================================================================
+\section{Formal Verification in Lean~4 (\texorpdfstring{\texttt{GintFormal/Relativistic.lean}}{GintFormal/Relativistic.lean})}
+% ============================================================================
+
+Seven new theorems in \texttt{formal/GintFormal/Relativistic.lean} (bringing \texttt{GintFormal}
+from 78 to \textbf{85 verified theorems}, \texttt{0 sorry}, audited in
+\texttt{GintFormal/Audit.lean} to depend exclusively on
+\texttt{[propext, Classical.choice, Quot.sound]}) certify the core relativistic identities:
+\begin{itemize}
+  \item \texttt{finite\_nucleus\_prefactor\_eq}: exact Eq.~\eqref{eq:finite_nuc} prefactor for
+        $\gamma, \xi > 0$ (linking directly to \texttt{limit\_mu\_delta2\_inf} and
+        \texttt{limit\_pref\_delta2\_inf} as $\xi \to \infty$).
+  \item \texttt{boys\_diff\_recurrence}, \texttt{hasDerivAt\_r12Kernel},
+        \texttt{iteratedDeriv\_boys\_scale}, \texttt{r12\_Ds\_action}: exact derivation of
+        Eq.~\eqref{eq:r12_weights} for all $k \ge 1$ under $D_s^k = 2^k d^k/d(s^2)^k$.
+  \item \texttt{r12\_laplacian\_eq\_two\_coulomb}: exact 3D radial Laplacian identity
+        $\nabla_{\bm{s}}^2 r_{12} = 2/r_{12}$, collapsing to $2 F_0(\mu s^2)$.
+  \item \texttt{hasDerivAt\_prim1d}: 1D primitive Gaussian derivative Eq.~\eqref{eq:prim_deriv}.
+\end{itemize}
+
+% ============================================================================
+\section{Numerical Validation Against PySCF / \texorpdfstring{\texttt{libcint}}{libcint}}
+% ============================================================================
+
+Table~\ref{tab:rel_val} summarizes the direct verification of \texttt{libsymgint.so} against
+PySCF~2.15.1 (\texttt{libcint}) via \texttt{tests/test\_rel\_pyscf.py} and the standalone C11 suite
+\texttt{tests/test\_rel.c} (run automatically by \texttt{make test}).
+
+\begin{table}[ht]
+\centering\small
+\caption{Validation of \texttt{SymGINT} P1--P6 kernels against PySCF/\texttt{libcint} and exact
+identities (asymmetric NH$_2$ with contracted $s,p,d,f$ shells, Hg $Z=80$ with
+$\alpha_{\max} = 2.02 \times 10^9$, and $T_d$ CH$_4$).}
+\label{tab:rel_val}
+\begin{tabularx}{\textwidth}{@{}X l r@{}}
+\toprule
+Test & Reference & Max Error \\
+\midrule
+P1: $V$ (point / Gaussian, contracted $s,p,d,f$) & \texttt{int1e\_nuc\_sph} & $1.76 \times 10^{-13}$ \\
+P1: $W = (\bm{\sigma}\cdot\bm{p}) V (\bm{\sigma}\cdot\bm{p})$ (point / Gaussian, $s,p,d,f$) & \texttt{int1e\_spnucsp\_spinor} & $1.79 \times 10^{-12}$ \\
+P1: Hg ($Z=80$, $\alpha_{\max}=2.02\times 10^9$) $W_0$ (point / Gaussian) & \texttt{int1e\_pnucp} (rel.) & $1.72 \times 10^{-16}$ \\
+P1: Hg ($Z=80$) RKB $1s$ Gaussian-nucleus level (shift $+1.989188$~Ha) & PySCF RKB $1s$ (rel.) & $9.67 \times 10^{-14}$ \\
+P2: $(SS|LL)$ (contracted $s,p,d$) & \texttt{int2e\_spsp1\_spinor} & $2.16 \times 10^{-13}$ \\
+P2: $(SS|SS)$ (contracted $s,p,d$) & \texttt{int2e\_spsp1spsp2\_spinor} & $3.23 \times 10^{-13}$ \\
+P3: Gaunt $(LS|LS)$ (contracted $s,p,d$) & \texttt{int2e\_ssp1ssp2\_spinor} & $5.86 \times 10^{-14}$ \\
+P4: Breit ($-\text{Gaunt} + \frac{1}{2}\text{Gauge}$, contracted $s,p,d$) & \texttt{int2e\_breit\_ssp1ssp2\_spinor} & $3.38 \times 10^{-14}$ \\
+P2--P3: Schwarz bounds ($LL, SS, LS$) violation & $|(ij|kl)| \le Q(ij)Q(kl)$ & $0.00$ \\
+P5: $T_d$ quaternion $W$ averaging ($\det(A)\cdot A$) & Invariance residual & $7.11 \times 10^{-14}$ \\
+P5: $T_d$ negative control ($W_k$ without $\det(A)$) & Must break invariance & $1.00 \times 10^{1}$ \\
+P5: $T_d$ polar dipole $\langle r_a\rangle$ averaging ($A$) & Invariance residual & $6.66 \times 10^{-16}$ \\
+P6: Nuclear magnetic $\langle\mu|(r-R_N)_a/|r-R_N|^3|\partial_j\nu\rangle$ & \texttt{int1e\_iprinv} central FD & $2.16 \times 10^{-9}$ \\
+P6: Magnetic dipole $\langle\mu|(r-O)_a|\partial_j\nu\rangle$ & \texttt{int1e\_irp\_sph} & $7.77 \times 10^{-16}$ \\
+P6: Electric dipole $SS$ ($\Omega^S_p$) & \texttt{int1e\_sprsp\_spinor} & $2.69 \times 10^{-15}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

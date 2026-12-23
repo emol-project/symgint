@@ -276,6 +276,17 @@ GintSymX2e *gint_sym_2e_to_mo(const GintSymX2e *X_so, int n_mo,
  * Returns max elementwise change. */
 double gint_sym_symmetrize_mat(const GintSymSpace *sp, double *M_ao);
 
+/* In-place group average for a 3-component vector operator M3_ao[3][nao*nao]:
+ *   axial == false (polar vector, e.g. g_a, dipole): mixes with A_s
+ *   axial == true  (axial vector, e.g. W_k, L_k)   : mixes with det(A_s) * A_s
+ * Returns max elementwise change across all 3 components. */
+double gint_sym_symmetrize_vec3(const GintSymSpace *sp, double *M3_ao, bool axial);
+
+/* In-place group average for a 4-component relativistic quaternion matrix
+ * M4_ao[4][nao*nao]: p = 0 averaged as scalar, p = 1..3 (x,y,z) as axial vector
+ * (det(A_s) * A_s). Returns max elementwise change across all 4 components. */
+double gint_sym_symmetrize_quat(const GintSymSpace *sp, double *M4_ao);
+
 /* Build Coulomb J and Exchange K matrices from invariant AO density D_ao:
  *   J_pq = sum (pq|rt) D_rt,   K_pq = sum (pr|qt) D_rt
  * When use_skeleton=true, computes only orbit representatives; do_symmetrize=true

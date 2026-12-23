@@ -14,12 +14,13 @@
 #include <stdlib.h>
 #include <math.h>
 
-GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
-                           int ish, int jsh, int extra_la) {
+GintPair *gint_pair_create2(const GintContext *ctx, const GintMol *mol,
+                            int ish, int jsh, int extra_la, int extra_lb) {
     if (!ctx || !mol || ish < 0 || ish >= mol->nshell || jsh < 0 || jsh >= mol->nshell) {
         return NULL;
     }
     if (extra_la < 0) extra_la = 0;
+    if (extra_lb < 0) extra_lb = 0;
 
     const GintShell *sa = &mol->shells[ish];
     const GintShell *sb = &mol->shells[jsh];
@@ -32,7 +33,8 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
     pair->la       = sa->l;
     pair->lb       = sb->l;
     pair->la_q     = sa->l + extra_la;
-    pair->q_stride = pair->la_q + pair->lb + 1;
+    pair->lb_q     = sb->l + extra_lb;
+    pair->q_stride = pair->la_q + pair->lb_q + 1;
 
     const double *Ra = &mol->atm_xyz[sa->atm_idx * 3];
     const double *Rb = &mol->atm_xyz[sb->atm_idx * 3];
@@ -70,7 +72,7 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
     pair->npair = npair;
     if (npair == 0) return pair;
 
-    size_t per_axis = (size_t)(pair->la_q + 1) * (size_t)(pair->lb + 1) * (size_t)pair->q_stride;
+    size_t per_axis = (size_t)(pair->la_q + 1) * (size_t)(pair->lb_q + 1) * (size_t)pair->q_stride;
     size_t q_total  = (size_t)npair * 3u * per_axis;
 
     pair->gamma      = (double *)malloc((size_t)npair * sizeof(double));
@@ -78,10 +80,11 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
     pair->P          = (double *)malloc((size_t)npair * 3u * sizeof(double));
     pair->K          = (double *)malloc((size_t)npair * sizeof(double));
     pair->alpha_a    = (double *)malloc((size_t)npair * sizeof(double));
+    pair->alpha_b    = (double *)malloc((size_t)npair * sizeof(double));
     pair->Q1d        = (double *)calloc(q_total, sizeof(double));
 
     if (!pair->gamma || !pair->inv_2gamma || !pair->P ||
-        !pair->K || !pair->alpha_a || !pair->Q1d) {
+        !pair->K || !pair->alpha_a || !pair->alpha_b || !pair->Q1d) {
         gint_pair_destroy(pair);
         return NULL;
     }
@@ -104,6 +107,7 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
             pair->inv_2gamma[ip] = inv_2g;
             pair->K[ip]          = exp(-afx) * ca * sb->coef[ib];
             pair->alpha_a[ip]    = ea;
+            pair->alpha_b[ip]    = eb;
 
             double *Pp = &pair->P[ip * 3];
             for (int d = 0; d < 3; d++) {
@@ -111,7 +115,7 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
                 Pp[d] = p_val;
 
                 double *Q_ax = pair->Q1d + ((size_t)ip * 3u + (size_t)d) * per_axis;
-                gint_glad_table_1d(Q_ax, pair->la_q, pair->lb,
+                gint_glad_table_1d(Q_ax, pair->la_q, pair->lb_q,
                                    p_val - Ra[d], p_val - Rb[d], inv_2g);
             }
             ip++;
@@ -121,6 +125,11 @@ GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
     return pair;
 }
 
+GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
+                           int ish, int jsh, int extra_la) {
+    return gint_pair_create2(ctx, mol, ish, jsh, extra_la, 0);
+}
+
 void gint_pair_destroy(GintPair *pair) {
     if (!pair) return;
     free(pair->gamma);
@@ -128,6 +137,7 @@ void gint_pair_destroy(GintPair *pair) {
     free(pair->P);
     free(pair->K);
     free(pair->alpha_a);
+    free(pair->alpha_b);
     free(pair->Q1d);
     free(pair);
 }

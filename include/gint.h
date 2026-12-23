@@ -51,13 +51,15 @@ enum {
 /* Spherical ordering conventions */
 typedef enum {
     GINT_SPH_LIBCINT = 0,  /* l=1: px,py,pz; l>=2: m=-l..+l (libcint/PySCF/EMOL) */
-    GINT_SPH_STD_M   = 1   /* all l>=0: strictly m=-l..+l (l=1: py,pz,px) */
+    GINT_SPH_STD_M   = 1,  /* all l>=0: strictly m=-l..+l (l=1: py,pz,px) */
+    GINT_SPH_LEANFS  = 2   /* all l>=0: m = 0, +1(1c), -1(1s), +2(2c), -2(2s), ... (LeanFS SE 24.1) */
 } GintSphOrder;
 
 /* 2-electron operator selection (preserves Sasaki's IUX / WOCI capability) */
 typedef enum {
     GINT_2E_COULOMB = 0,   /* 1 / r_12 */
-    GINT_2E_CONTACT = 1    /* delta(r_1 - r_2), original GINT WOCI */
+    GINT_2E_CONTACT = 1,   /* delta(r_1 - r_2), original GINT WOCI */
+    GINT_2E_R12     = 2    /* r_12 (used for Breit gauge term d_a d_b r_12) */
 } Gint2eOp;
 
 /* ============================================================================
@@ -103,6 +105,7 @@ typedef struct {
     GintBoysTable     boys;
     GintAngTransform *c2s_libcint;  /* [max_l + 1] bare-cart -> unit real sph (libcint order) */
     GintAngTransform *c2s_std_m;    /* [max_l + 1] bare-cart -> unit real sph (strict m=-l..+l) */
+    GintAngTransform *c2s_leanfs;   /* [max_l + 1] bare-cart -> unit real sph (LeanFS 0,1c,1s,...) */
     double            pair_thresh;  /* exponent screening threshold (default 100.0, same as GINT) */
 } GintContext;
 
@@ -136,8 +139,9 @@ typedef struct {
 typedef struct {
     int          ish, jsh;
     int          la, lb;
-    int          la_q;        /* max bra degree in Q1d (la, or la+2 for kinetic) */
-    int          q_stride;    /* la_q + lb + 1 */
+    int          la_q;        /* max bra degree in Q1d (la + extra_la) */
+    int          lb_q;        /* max ket degree in Q1d (lb + extra_lb) */
+    int          q_stride;    /* la_q + lb_q + 1 */
     int          npair;       /* number of surviving primitive pairs */
     double       Ra[3];
     double       Rb[3];
@@ -145,8 +149,9 @@ typedef struct {
     double      *inv_2gamma;  /* [npair] 1 / (2 * gamma_ab) */
     double      *P;           /* [npair * 3] composite center R_ab */
     double      *K;           /* [npair] c_a * c_b * exp(-mu_ab * |Ra - Rb|^2) */
-    double      *alpha_a;     /* [npair] alpha_a (for kinetic energy) */
-    double      *Q1d;         /* [npair * 3 * (la_q+1) * (lb+1) * q_stride] */
+    double      *alpha_a;     /* [npair] alpha_a (for kinetic energy & bra derivatives) */
+    double      *alpha_b;     /* [npair] alpha_b (for ket derivatives) */
+    double      *Q1d;         /* [npair * 3 * (la_q+1) * (lb_q+1) * q_stride] */
     unsigned int axis_flags;  /* GINT_AXIS_* bitmask */
 } GintPair;
 
@@ -229,7 +234,10 @@ int      gint_mol_set_shell(GintMol *mol, int ish, int atm_idx, int l,
 void     gint_mol_destroy(GintMol *mol);
 
 /* Build overlap charge distribution rho_ab for shell pair (ish, jsh).
- * extra_la: set 0 for standard (S, V, 2E), or 2 when computing kinetic energy T. */
+ * extra_la: set 0 for standard (S, V, 2E), 1 for bra 1st deriv, 2 for kinetic T.
+ * extra_lb: set 0 for standard, 1 for ket 1st deriv (relativistic S/LS pairs). */
+GintPair *gint_pair_create2(const GintContext *ctx, const GintMol *mol,
+                            int ish, int jsh, int extra_la, int extra_lb);
 GintPair *gint_pair_create(const GintContext *ctx, const GintMol *mol,
                            int ish, int jsh, int extra_la);
 void      gint_pair_destroy(GintPair *pair);
@@ -237,9 +245,9 @@ void      gint_pair_destroy(GintPair *pair);
 /* Accessor for 1D GLAD polynomial Q_{axis}^{(na, nb)} of primitive pair ip */
 static inline const double *gint_pair_q1d(const GintPair *pair, int ip,
                                           int axis, int na, int nb) {
-    size_t per_axis = (size_t)(pair->la_q + 1) * (size_t)(pair->lb + 1) * (size_t)pair->q_stride;
+    size_t per_axis = (size_t)(pair->la_q + 1) * (size_t)(pair->lb_q + 1) * (size_t)pair->q_stride;
     size_t idx = ((size_t)ip * 3u + (size_t)axis) * per_axis
-               + ((size_t)na * (size_t)(pair->lb + 1) + (size_t)nb) * (size_t)pair->q_stride;
+               + ((size_t)na * (size_t)(pair->lb_q + 1) + (size_t)nb) * (size_t)pair->q_stride;
     return pair->Q1d + idx;
 }
 

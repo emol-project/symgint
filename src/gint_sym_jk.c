@@ -70,6 +70,91 @@ double gint_sym_symmetrize_mat(const GintSymSpace *sp, double *M_ao) {
     return ch;
 }
 
+static inline double det3x3_rowmajor(const double *A) {
+    return A[0] * (A[4] * A[8] - A[5] * A[7])
+         - A[1] * (A[3] * A[8] - A[5] * A[6])
+         + A[2] * (A[3] * A[7] - A[4] * A[6]);
+}
+
+/* [P5 / Sec. 7.2] Group average for a 3-component vector AO matrix M3_ao[3][nao*nao]:
+ *   M_b <- (1/|G|) sum_{s in G} sum_{a=0}^2 V(s)_{a,b} * (rho(s)^T M_a rho(s))
+ * where V(s) = A_s (polar, axial=false) or det(A_s) * A_s (axial, axial=true). */
+double gint_sym_symmetrize_vec3(const GintSymSpace *sp, double *M3_ao, bool axial) {
+    if (!sp || !M3_ao || sp->nops <= 1 || !sp->rho) return 0.0;
+    int nao  = sp->nao;
+    int nops = sp->nops;
+    size_t nn = (size_t)nao * (size_t)nao;
+
+    double *out  = (double *)calloc(3u * nn, sizeof(double));
+    double *half = (double *)malloc(nn * sizeof(double));
+    double *rot  = (double *)malloc(nn * sizeof(double));
+    if (!out || !half || !rot) {
+        free(rot); free(half); free(out);
+        return 0.0;
+    }
+
+    for (int s = 0; s < nops; s++) {
+        const double *R = sp->rho[s];
+        const double *A = gint_sym_op3x3(sp->grp, s);
+        double det = axial ? det3x3_rowmajor(A) : 1.0;
+
+        for (int a = 0; a < 3; a++) {
+            const double *Ma = M3_ao + (size_t)a * nn;
+            /* half = Ma * R */
+            for (int p = 0; p < nao; p++) {
+                for (int q = 0; q < nao; q++) {
+                    double u = 0.0;
+                    for (int r = 0; r < nao; r++) {
+                        double rrq = R[r * nao + q];
+                        if (rrq != 0.0) u += Ma[p * nao + r] * rrq;
+                    }
+                    half[p * nao + q] = u;
+                }
+            }
+            /* rot = R^T * half */
+            memset(rot, 0, nn * sizeof(double));
+            for (int p = 0; p < nao; p++) {
+                for (int r = 0; r < nao; r++) {
+                    double rrp = R[r * nao + p];
+                    if (rrp == 0.0) continue;
+                    const double *hrow = half + (size_t)r * (size_t)nao;
+                    double       *orow = rot  + (size_t)p * (size_t)nao;
+                    for (int q = 0; q < nao; q++) orow[q] += rrp * hrow[q];
+                }
+            }
+            /* Accumulate into out[b] with weight det * A[a*3 + b] */
+            for (int b = 0; b < 3; b++) {
+                double w = det * A[a * 3 + b];
+                if (w == 0.0) continue;
+                double *ob = out + (size_t)b * nn;
+                for (size_t k = 0; k < nn; k++) ob[k] += w * rot[k];
+            }
+        }
+    }
+
+    double inv_g = 1.0 / (double)nops;
+    double ch = 0.0;
+    for (size_t k = 0; k < 3u * nn; k++) {
+        double v = out[k] * inv_g;
+        double e = fabs(v - M3_ao[k]);
+        if (e > ch) ch = e;
+        M3_ao[k] = v;
+    }
+
+    free(rot);
+    free(half);
+    free(out);
+    return ch;
+}
+
+double gint_sym_symmetrize_quat(const GintSymSpace *sp, double *M4_ao) {
+    if (!sp || !M4_ao || sp->nops <= 1 || !sp->rho) return 0.0;
+    size_t nn = (size_t)sp->nao * (size_t)sp->nao;
+    double ch0 = gint_sym_symmetrize_mat(sp, M4_ao);
+    double chv = gint_sym_symmetrize_vec3(sp, M4_ao + nn, true);
+    return (ch0 > chv) ? ch0 : chv;
+}
+
 void gint_sym_build_jk(const GintContext *ctx, const GintMol *mol,
                        const GintSymSpace *sp, const double *D_ao,
                        bool use_skeleton, bool do_symmetrize,

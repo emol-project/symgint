@@ -94,7 +94,7 @@ void gint_2e_pair_quartet(const GintContext *ctx,
 
             double pref = (GINT_2PI_52 / (g1 * g2 * sqrt(gsum))) * k1 * pair_cd->K[iq];
 
-            /* Build weighted radial basis W_k = (-2*mu)^k * F_k(T) or contact equivalent */
+            /* Build weighted radial basis W_k for COULOMB, CONTACT, or R12 */
             double m2mu = -2.0 * mu;
             if (op == GINT_2E_COULOMB) {
                 gint_boys_eval(ctx, m_max, T, Wboys);
@@ -103,6 +103,18 @@ void gint_2e_pair_quartet(const GintContext *ctx,
                     Wboys[k] *= ws;
                     ws *= m2mu;
                 }
+            } else if (op == GINT_2E_R12) {
+                int fm = (m_max < 1) ? 1 : m_max;
+                double f_stack[64];
+                double *F = (fm + 1 <= 64) ? f_stack : (double *)malloc((size_t)(fm + 1) * sizeof(double));
+                gint_boys_eval(ctx, fm, T, F);
+                Wboys[0] = ((1.0 + T) * F[0] - T * F[1]) / mu;
+                double ws = 1.0;
+                for (int k = 1; k <= m_max; k++) {
+                    Wboys[k] = ws * (F[k - 1] - F[k]);
+                    ws *= m2mu;
+                }
+                if (F != f_stack) free(F);
             } else {
                 double base = mu * GINT_INV_2PI * exp(-T);
                 double ws = base;

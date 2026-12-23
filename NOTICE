@@ -11,10 +11,13 @@ Multi-Component License & Attribution Summary
 
    Includes the C11 implementation of F. Sasaki's GINT Gaussian
    integral formulation, pure-Sasaki 1D GINTA sum-factorization J-engine,
-   generalized Model Core Potential (MCP) engine, Schur-block symmetry
-   engine, multi-language FFI bindings (C, Fortran 77/90, Python, Ruby,
-   Julia), and the Lean 4 + Mathlib formal verification suite
-   (`formal/GintFormal/`, 78 theorems, 0 sorry).
+   generalized Model Core Potential (MCP) engine, relativistic four-component
+   / RKB integral engine (P1-P6: finite Gaussian nucleus, W, (SS|LL), (SS|SS),
+   Gaunt, Breit gauge, property integrals), Schur-block symmetry engine with
+   point-group axial/polar averaging, multi-language FFI bindings (C,
+   Fortran 77/90, Python, Ruby, Julia), and the Lean 4 + Mathlib formal
+   verification suite (`formal/GintFormal/`, 85 theorems across 9 modules,
+   0 sorry).
 
 2. Point-Group Symmetry Tables
    Paths: tables/*.gsym, tables/CONTRACT

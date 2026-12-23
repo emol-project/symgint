@@ -8,6 +8,8 @@
 tests/test_gint_c
 tests/test_sym
 tests/test_basis_db
+tests/test_jengine
+tests/test_rel
 tests/test_f77
 tests/test_f90
 
